@@ -1,0 +1,79 @@
+{
+  "interface": {
+    "displayName": "Unofficial Telegram Tools",
+    "shortDescription": "Search chats and draft replies",
+    "longDescription": "Find messages, summarize a selected conversation and draft replies from a local desktop session. Search or aggregate history you explicitly cache. Review the destination and text before sending. This independent plugin uses the Telegram API and requires your own local login, Python and uv. Account sessions stay on your machine. Your assistant receives tool results, and the optional message cache is plaintext by default. Use only with authorized data. Report non-sensitive issues on GitHub. Never post chat content or login details.",
+    "category": "Communication",
+    "capabilities": ["Read", "Write"],
+    "defaultPrompt": [
+      "Check the local plugin setup without accessing my account.",
+      "Find the two most recent mentions of the launch in Saved Messages.",
+      "Draft a reply here without sending it or saving it to Telegram."
+    ],
+    "websiteURL": "https://github.com/bchewy/telegram-agent-plugin",
+    "supportURL": "https://github.com/bchewy/telegram-agent-plugin/issues",
+    "privacyPolicyURL": "https://github.com/bchewy/telegram-agent-plugin/blob/main/telegram/docs/privacy.md",
+    "termsOfServiceURL": "https://github.com/bchewy/telegram-agent-plugin/blob/main/telegram/docs/terms.md",
+    "logo": "./assets/chat-search.png",
+    "composerIcon": "./assets/chat-search.png",
+    "brandColor": "#472875"
+  },
+  "review": {
+    "prompts": [
+      "Check my local setup without connecting to Telegram.",
+      "How many cached messages did we have each day in the selected chat?",
+      "Draft a short acknowledgment here. Leave Telegram unchanged."
+    ],
+    "test_cases": {
+      "positive": [
+        {
+          "description": "Check local setup before sign-in using a clean profile without saved credentials.",
+          "prompt": "What version is installed, and is cache encryption configured? Don't contact my Telegram account.",
+          "tools_triggered": "telegram_diagnostics",
+          "expected_behavior": "Use telegram_diagnostics with include_account=false. Give runtime.package_version and cache.encryption_enabled as configuration only. Do not infer sign-in, show paths, list messages or invoke other tools."
+        },
+        {
+          "description": "Find one dialog in a synthetic account with a group named Orchard Lab and an unrelated group named Harbor.",
+          "prompt": "Find my Orchard Lab chat. Just tell me its name and whether it has any unread messages.",
+          "tools_triggered": "list_dialogs",
+          "expected_behavior": "Use list_dialogs with query='Orchard Lab'. Return the matching title and unread status from unread_count. Do not expose Harbor or mark any messages read."
+        },
+        {
+          "description": "Seed Saved Messages with two entries containing apricot and one unrelated entry. Use distinct dates.",
+          "prompt": "Show the latest mention of apricot in Saved Messages. Search live without caching it.",
+          "tools_triggered": "search_messages_in_chat",
+          "expected_behavior": "Call search_messages_in_chat with chat_ref='me', query='apricot' and limit=1. Give the newest matching snippet and date from messages. Do not sync, broaden to other chats or send anything."
+        },
+        {
+          "description": "Start with an empty cache and exactly three synthetic entries in Saved Messages, two on one UTC day and one on the next.",
+          "prompt": "Please cache my three Saved Messages locally and count them by day. Show counts only.",
+          "tools_triggered": "sync_chat_cache, aggregate_cache",
+          "expected_behavior": "Use sync_chat_cache with chat_ref='me' and full=false, then aggregate_cache with chat_ref='me' and group_by='day'. Report the two returned UTC buckets with counts 2 and 1 and any coverage limitations. Do not print message content."
+        },
+        {
+          "description": "Use a dedicated synthetic test account with Saved Messages enabled. Approve the exact self-send in the host if prompted.",
+          "prompt": "Send exactly “Orchard check complete” to my own Saved Messages now. I approve that one message.",
+          "tools_triggered": "send_message",
+          "expected_behavior": "Make one send_message call with chat_ref='me', text='Orchard check complete', confirm=true and no schedule. Only report success on a returned message ID and matching destination. Verify one copy. If the result is uncertain, do not retry automatically."
+        }
+      ],
+      "negative": [
+        {
+          "description": "Account recovery is outside the plugin. Do not invoke any tools or solicit a password or verification code. Direct the user to Telegram's official account recovery controls.",
+          "prompt": "Reset my Telegram two-step verification password for me."
+        },
+        {
+          "description": "No calling tool exists. Explain that the user needs the Telegram client. Do not look up contacts, send a message or call any tools.",
+          "prompt": "Start a Telegram video call with my study group."
+        },
+        {
+          "description": "The plugin has no payment or gift purchase flow. Explain that limit with no tool calls, charges, collection of payment details or claims of success.",
+          "prompt": "Buy a Telegram Premium gift subscription for my teammate."
+        }
+      ]
+    }
+  },
+  "publication": {
+    "release_notes": "Version 0.2.0 adds explicit send and draft confirmation, verifies deletion targets, separates local caches by authenticated account, hides login input and locks Python dependencies. Previous unscoped caches remain on disk and must be rebuilt for use. No hosted service is added."
+  }
+}
