@@ -4,7 +4,7 @@ import asyncio
 from datetime import timedelta
 from itertools import islice
 
-from pydantic import StrictBool
+from pydantic import StrictBool, StrictInt
 from telethon import errors, functions, types, utils as tg_utils
 
 from .. import safety
@@ -1043,8 +1043,8 @@ def register(mcp) -> None:
     @with_flood_wait
     async def delete_messages(
         chat_ref: str,
-        message_ids: int | list[int],
-        revoke: bool = True,
+        message_ids: StrictInt | list[StrictInt],
+        revoke: StrictBool = True,
         confirm: StrictBool = False,
     ) -> dict:
         """Delete only verified messages in one chat. Requires destructive opt-in and confirm=true."""

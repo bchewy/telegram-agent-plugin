@@ -148,3 +148,15 @@ async def test_delete_checks_every_batch_before_first_write(monkeypatch, missing
             "chat_ref": "chat:1", "message_ids": list(range(1, 102)), "confirm": True,
         })
     client.delete_messages.assert_not_awaited()
+
+
+@pytest.mark.parametrize("invalid_ids", [True, [False], [1, 1], [], [-1]])
+async def test_delete_refuses_invalid_message_ids_before_lookup(monkeypatch, invalid_ids):
+    client = AsyncMock()
+    monkeypatch.setenv("CODEX_TELEGRAM_ALLOW_DESTRUCTIVE", "1")
+    monkeypatch.setattr(messages, "get_client", client)
+    with pytest.raises(ToolError, match="message_ids|positive message IDs"):
+        await mcp.call_tool("delete_messages", {
+            "chat_ref": "chat:1", "message_ids": invalid_ids, "confirm": True,
+        })
+    client.assert_not_awaited()

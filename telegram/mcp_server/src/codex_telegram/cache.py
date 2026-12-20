@@ -499,7 +499,7 @@ def aggregate_cached_messages(
     raise ValueError(f"Unsupported group_by value: {group_by}")
 
 
-def cache_status(connection, path: Path) -> dict[str, Any]:
+def _cached_chats(connection) -> list[dict[str, Any]]:
     rows = connection.execute(
         """
         SELECT
@@ -514,7 +514,7 @@ def cache_status(connection, path: Path) -> dict[str, Any]:
         """
     ).fetchall()
 
-    chats = [
+    return [
         {
             "chat_ref": row["chat_ref"],
             "max_cached_id": row["max_cached_id"],
@@ -523,6 +523,10 @@ def cache_status(connection, path: Path) -> dict[str, Any]:
         }
         for row in rows
     ]
+
+
+def cache_status(connection, path: Path) -> dict[str, Any]:
+    chats = _cached_chats(connection) if connection is not None else []
     return {
         "cache_path": str(path),
         "cache_exists": path.exists(),

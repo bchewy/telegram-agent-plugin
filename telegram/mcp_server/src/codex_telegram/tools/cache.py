@@ -267,8 +267,10 @@ def register(mcp) -> None:
 
     @mcp.tool(annotations=safety.PRIVATE_READ)
     async def cache_status() -> dict:
-        """Show the active account’s cache path, size and sync status."""
+        """Show the active account's cache path, size and sync status."""
         path = await _account_cache_path()
+        if not path.exists():
+            return build_cache_status(None, path)
         connection = connect_cache(path)
         try:
             ensure_cache_schema(connection)

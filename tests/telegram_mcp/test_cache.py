@@ -497,6 +497,8 @@ async def test_cache_is_scoped_to_authenticated_account(monkeypatch, tmp_path):
     sync = _tool_from("sync_chat_cache")
     search = _tool_from("search_cache")
     status = _tool_from("cache_status")
+    assert (await status())["cache_exists"] is False
+    assert not cache.cache_db_path(101).exists()
     await sync(chat_ref="chat:1")
     assert (await search(query="sample"))["count"] == 1
     assert (await status())["chat_count"] == 1

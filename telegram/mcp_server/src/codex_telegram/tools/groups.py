@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pydantic import StrictBool
-from telethon import errors, functions, types, utils as tg_utils
+from telethon import errors, functions, types
 
 from .. import safety
 from ..client import get_client, invalidate_dialog_cache, with_flood_wait
