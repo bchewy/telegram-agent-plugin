@@ -25,6 +25,12 @@ def config_dir() -> Path:
     return _config_dir()
 
 
+def message_cache_dir() -> Path:
+    override = os.getenv("XDG_CACHE_HOME")
+    base = Path(override).expanduser() if override else Path.home() / ".cache"
+    return base / "codex-telegram"
+
+
 def run_dir() -> Path:
     """Runtime dir for the socket/lock/log, created 0700 (socket parent must
     not be traversable by other users)."""

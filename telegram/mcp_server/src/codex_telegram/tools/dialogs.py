@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from pydantic import StrictBool
 from telethon import functions, types
 
+from .. import safety
 from ..client import get_client, invalidate_dialog_cache, list_all_dialogs, with_flood_wait
 from ..helpers import (
     dialog_to_dict,
@@ -16,15 +18,16 @@ from ..helpers import (
 
 
 def register(mcp) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=safety.PRIVATE_READ)
     @with_flood_wait
     async def list_dialogs(
         limit: int = 100,
         archived: bool | None = None,
         query: str | None = None,
         ignore_pinned: bool = False,
+        include_preview: StrictBool = False,
     ) -> dict:
-        """List Telegram dialogs ordered like the official client."""
+        """List dialogs. Only request include_preview for authorized draft and message previews."""
         if limit <= 0:
             raise ValueError("limit must be > 0")
         client = await get_client()
@@ -35,7 +38,7 @@ def register(mcp) -> None:
             archived=archived,
             ignore_pinned=ignore_pinned,
         )
-        items = [dialog_to_dict(dialog) for dialog in dialogs]
+        items = [dialog_to_dict(dialog, include_preview=include_preview) for dialog in dialogs]
         if query:
             lowered = query.casefold()
             items = [
@@ -46,7 +49,7 @@ def register(mcp) -> None:
             ][:limit]
         return {"count": len(items), "dialogs": items}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_dialog(chat_ref: str, history_limit: int = 20) -> dict:
         """Return one dialog plus recent history."""
@@ -66,7 +69,7 @@ def register(mcp) -> None:
         response["recent_messages"] = iter_message_dicts(history)
         return response
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def archive_dialog(chat_ref: str) -> dict:
         """Move a dialog into the archived folder."""
@@ -76,7 +79,7 @@ def register(mcp) -> None:
         invalidate_dialog_cache(client)
         return {"chat_ref": peer_ref(entity), "archived": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def unarchive_dialog(chat_ref: str) -> dict:
         """Move a dialog out of the archived folder."""
@@ -86,7 +89,7 @@ def register(mcp) -> None:
         invalidate_dialog_cache(client)
         return {"chat_ref": peer_ref(entity), "archived": False}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def mute_dialog(
         chat_ref: str,
@@ -112,7 +115,7 @@ def register(mcp) -> None:
         )
         return {"chat_ref": peer_ref(entity), "muted_until": until.isoformat(), "silent": silent}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def pin_dialog(chat_ref: str) -> dict:
         """Pin a dialog in the Telegram chat list."""
@@ -123,7 +126,7 @@ def register(mcp) -> None:
         invalidate_dialog_cache(client)
         return {"chat_ref": peer_ref(entity), "pinned": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def unpin_dialog(chat_ref: str) -> dict:
         """Unpin a dialog in the Telegram chat list."""
@@ -134,7 +137,7 @@ def register(mcp) -> None:
         invalidate_dialog_cache(client)
         return {"chat_ref": peer_ref(entity), "pinned": False}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def mark_dialog_read(chat_ref: str) -> dict:
         """Mark a dialog as read."""

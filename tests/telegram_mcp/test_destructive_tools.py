@@ -11,7 +11,7 @@ class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}
 
-    def tool(self):
+    def tool(self, *, annotations):
         def decorator(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -40,6 +40,8 @@ def _tool_from(module, name: str):
         (contacts, "block_user", {"user_ref": "user:1", "confirm": False}),
         (contacts, "get_user_phone", {"user_ref": "user:1", "confirm": False}),
         (extras, "cancel_scheduled", {"chat_ref": "chat:1", "confirm": False}),
+        (extras, "clear_draft", {"chat_ref": "chat:1", "confirm": False}),
+        (extras, "close_poll", {"chat_ref": "chat:1", "message_id": 1, "confirm": False}),
     ],
 )
 def test_destructive_tools_require_confirm_and_env(monkeypatch, module, tool_name: str, kwargs: dict):
@@ -48,3 +50,7 @@ def test_destructive_tools_require_confirm_and_env(monkeypatch, module, tool_nam
 
     with pytest.raises(RuntimeError, match="confirm=True"):
         asyncio.run(tool(**kwargs))
+
+    monkeypatch.delenv("CODEX_TELEGRAM_ALLOW_DESTRUCTIVE")
+    with pytest.raises(RuntimeError, match="CODEX_TELEGRAM_ALLOW_DESTRUCTIVE"):
+        asyncio.run(tool(**{**kwargs, "confirm": True}))

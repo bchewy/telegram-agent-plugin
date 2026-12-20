@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from pydantic import StrictBool
 from telethon import errors, functions, types, utils as tg_utils
 
+from .. import safety
 from ..client import get_client, invalidate_dialog_cache, with_flood_wait
 from ..helpers import (
     entity_kind,
@@ -13,7 +15,6 @@ from ..helpers import (
     to_iso,
     user_to_dict,
 )
-from ..safety import require_destructive
 
 
 def _summarize_updates(result) -> dict:
@@ -54,7 +55,7 @@ def _summarize_updates(result) -> dict:
 
 
 def register(mcp) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def create_group(title: str, user_refs: list[str], ttl_period: int | None = None) -> dict:
         """Create a basic Telegram group."""
@@ -66,7 +67,7 @@ def register(mcp) -> None:
         summary["title"] = title
         return summary
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.PRIVATE_ADD)
     @with_flood_wait
     async def create_channel(
         title: str,
@@ -92,7 +93,7 @@ def register(mcp) -> None:
         summary["about"] = about
         return summary
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def add_member(chat_ref: str, user_ref: str, fwd_limit: int = 10) -> dict:
         """Add a member to a chat/channel."""
@@ -118,16 +119,16 @@ def register(mcp) -> None:
             "result": _summarize_updates(result),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def remove_member(
         chat_ref: str,
         user_ref: str,
         revoke_history: bool = False,
-        confirm: bool = False,
+        confirm: StrictBool = False,
     ) -> dict:
         """Remove a member from a chat/channel."""
-        require_destructive("remove_member", confirm)
+        safety.require_destructive("remove_member", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         user_entity = await resolve_entity(client, user_ref)
@@ -152,7 +153,7 @@ def register(mcp) -> None:
             "result": payload,
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def promote_admin(
         chat_ref: str,
@@ -168,10 +169,10 @@ def register(mcp) -> None:
         add_admins: bool | None = None,
         manage_call: bool | None = None,
         anonymous: bool | None = None,
-        confirm: bool = False,
+        confirm: StrictBool = False,
     ) -> dict:
         """Promote a user to admin in a supergroup/channel."""
-        require_destructive("promote_admin", confirm)
+        safety.require_destructive("promote_admin", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         user = await resolve_entity(client, user_ref)
@@ -193,18 +194,18 @@ def register(mcp) -> None:
         )
         return {"chat_ref": peer_ref(entity), "user_ref": peer_ref(user), "promoted": True, "title": title}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
-    async def demote_admin(chat_ref: str, user_ref: str, confirm: bool = False) -> dict:
+    async def demote_admin(chat_ref: str, user_ref: str, confirm: StrictBool = False) -> dict:
         """Remove admin rights from a user."""
-        require_destructive("demote_admin", confirm)
+        safety.require_destructive("demote_admin", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         user = await resolve_entity(client, user_ref)
         await client.edit_admin(entity, user, is_admin=False, title="")
         return {"chat_ref": peer_ref(entity), "user_ref": peer_ref(user), "promoted": False}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def set_chat_title(chat_ref: str, title: str) -> dict:
         """Rename a group or channel."""
@@ -217,7 +218,7 @@ def register(mcp) -> None:
             await client(functions.channels.EditTitleRequest(channel=channel, title=title))
         return {"chat_ref": peer_ref(entity), "title": title}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def set_chat_about(chat_ref: str, about: str) -> dict:
         """Set the group/channel description."""
@@ -227,22 +228,24 @@ def register(mcp) -> None:
         await client(functions.messages.EditChatAboutRequest(peer=input_peer, about=about))
         return {"chat_ref": peer_ref(entity), "about": about}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
-    async def leave_chat(chat_ref: str, confirm: bool = False) -> dict:
+    async def leave_chat(chat_ref: str, confirm: StrictBool = False) -> dict:
         """Leave a chat/channel."""
-        require_destructive("leave_chat", confirm)
+        safety.require_destructive("leave_chat", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         await client.delete_dialog(entity)
         invalidate_dialog_cache(client)
         return {"chat_ref": peer_ref(entity), "left": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
-    async def delete_chat(chat_ref: str, confirm: bool = False) -> dict:
-        """Delete a chat/channel if the account has permission, otherwise leave it."""
-        require_destructive("delete_chat", confirm)
+    async def delete_chat(
+        chat_ref: str, confirm: StrictBool = False, leave_on_failure: StrictBool = False
+    ) -> dict:
+        """Delete a group/channel. Only set leave_on_failure if the user separately approved leaving."""
+        safety.require_destructive("delete_chat", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         if not isinstance(entity, (types.Chat, types.Channel)):
@@ -265,6 +268,8 @@ def register(mcp) -> None:
                 await client(functions.channels.DeleteChannelRequest(channel=channel))
             deleted = True
         except (errors.RPCError, ValueError) as exc:
+            if leave_on_failure is not True:
+                raise
             fell_back_to_leave = True
             error = f"{type(exc).__name__}: {exc}"
             try:
@@ -282,7 +287,7 @@ def register(mcp) -> None:
             "error": error,
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_members(chat_ref: str, limit: int = 200, search: str = "") -> dict:
         """List members in a group/channel."""
@@ -295,7 +300,7 @@ def register(mcp) -> None:
             "members": [user_to_dict(user) for user in participants if isinstance(user, types.User)],
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_admins(chat_ref: str, limit: int = 100) -> dict:
         """List admins in a group/channel."""

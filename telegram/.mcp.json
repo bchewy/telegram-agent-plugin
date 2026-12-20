@@ -3,7 +3,7 @@
     "telegram_personal": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "--project", "./mcp_server", "codex-telegram", "serve"],
+      "args": ["run", "--locked", "--project", "./mcp_server", "codex-telegram", "serve"],
       "env_vars": [
         "TG_API_ID",
         "TG_API_HASH",

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
+from pydantic import StrictBool
 from telethon import functions, types, utils as tg_utils
 
+from .. import safety
 from ..client import get_client, with_flood_wait
 from ..helpers import peer_ref, resolve_entity, resolve_input_user, user_to_dict
-from ..safety import require_destructive
 
 
 def register(mcp) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=safety.PRIVATE_READ)
     @with_flood_wait
     async def get_contacts(limit: int = 500, query: str | None = None) -> dict:
         """List Telegram contacts."""
@@ -26,7 +27,7 @@ def register(mcp) -> None:
         users = users[:limit]
         return {"count": len(users), "contacts": [user_to_dict(user) for user in users]}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def add_contact(
         user_ref: str,
@@ -57,32 +58,32 @@ def register(mcp) -> None:
             "result_users": [user_to_dict(user) for user in result.users if isinstance(user, types.User)],
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
-    async def delete_contact(user_refs: list[str], confirm: bool = False) -> dict:
+    async def delete_contact(user_refs: list[str], confirm: StrictBool = False) -> dict:
         """Delete one or more contacts."""
-        require_destructive("delete_contact", confirm)
+        safety.require_destructive("delete_contact", confirm)
         client = await get_client()
         users = [await resolve_input_user(client, user_ref) for user_ref in user_refs]
         result = await client(functions.contacts.DeleteContactsRequest(id=users))
         deleted = [user_to_dict(user) for user in result.users if isinstance(user, types.User)]
         return {"deleted_count": len(deleted), "deleted": deleted}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
-    async def block_user(user_ref: str, confirm: bool = False) -> dict:
+    async def block_user(user_ref: str, confirm: StrictBool = False) -> dict:
         """Block a Telegram user."""
-        require_destructive("block_user", confirm)
+        safety.require_destructive("block_user", confirm)
         client = await get_client()
         input_peer = await client.get_input_entity(await resolve_entity(client, user_ref))
         await client(functions.contacts.BlockRequest(id=input_peer))
         return {"user_ref": user_ref, "blocked": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
-    async def get_user_phone(user_ref: str, confirm: bool = False) -> dict:
+    async def get_user_phone(user_ref: str, confirm: StrictBool = False) -> dict:
         """Return the raw phone number for a Telegram user."""
-        require_destructive("get_user_phone", confirm)
+        safety.require_destructive("get_user_phone", confirm)
         client = await get_client()
         entity = await resolve_entity(client, user_ref)
         if not isinstance(entity, types.User):
@@ -92,7 +93,7 @@ def register(mcp) -> None:
             "phone": entity.phone,
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def unblock_user(user_ref: str) -> dict:
         """Unblock a Telegram user."""
@@ -101,7 +102,7 @@ def register(mcp) -> None:
         await client(functions.contacts.UnblockRequest(id=input_peer))
         return {"user_ref": user_ref, "blocked": False}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def resolve_username(username: str) -> dict:
         """Resolve a @username into a Telegram entity."""

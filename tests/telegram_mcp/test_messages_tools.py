@@ -14,7 +14,7 @@ class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}
 
-    def tool(self):
+    def tool(self, *, annotations):
         def decorator(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -1123,11 +1123,15 @@ def test_delete_messages_counts_deleted_messages_not_batches(monkeypatch):
             SimpleNamespace(pts_count=50),
         ]
 
-    client = SimpleNamespace(delete_messages=fake_delete_messages)
+    async def fake_get_messages(_entity, ids):
+        assert len(ids) <= 100
+        return [SimpleNamespace(id=mid, peer_id=entity) for mid in ids]
+
+    client = SimpleNamespace(delete_messages=fake_delete_messages, get_messages=fake_get_messages)
     monkeypatch.setattr(messages, "get_client", _async_value(client))
     monkeypatch.setattr(messages, "resolve_entity", _async_value(entity))
     monkeypatch.setattr(messages, "peer_ref", lambda _entity: "chat:1")
-    monkeypatch.setattr(messages, "require_destructive", lambda _tool, _confirm: None)
+    monkeypatch.setenv("CODEX_TELEGRAM_ALLOW_DESTRUCTIVE", "1")
 
     result = asyncio.run(
         _tool_from("delete_messages")(
@@ -1153,7 +1157,7 @@ def test_forward_messages_skips_unforwardable_none_entries(monkeypatch):
 
     result = asyncio.run(
         _tool_from("forward_messages")(
-            from_chat_ref="chat:1", to_chat_ref="chat:2", message_ids=[1, 2, 3]
+            from_chat_ref="chat:1", to_chat_ref="chat:2", message_ids=[1, 2, 3], confirm=True
         )
     )
 

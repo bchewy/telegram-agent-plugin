@@ -6,6 +6,7 @@
       "command": "uv",
       "args": [
         "run",
+        "--locked",
         "--project",
         "${PLUGIN_ROOT}/mcp_server",
         "codex-telegram",

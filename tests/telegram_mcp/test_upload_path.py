@@ -84,3 +84,17 @@ def test_resolve_upload_path_allows_sibling_of_denied_prefix(monkeypatch, tmp_pa
 
     assert resolved == file_path.resolve()
     assert warning is not None
+
+
+@pytest.mark.parametrize("kind", ["config", "cache"])
+def test_custom_telegram_storage_is_never_uploadable(monkeypatch, tmp_path, kind):
+    monkeypatch.setenv("CODEX_TELEGRAM_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("CODEX_TELEGRAM_UPLOAD_DIR", str(tmp_path))
+    target = tmp_path / ("config/session.enc" if kind == "config" else "cache/codex-telegram/cache-1.db")
+    target.parent.mkdir(parents=True)
+    target.touch()
+    link = tmp_path / "picture.png"
+    link.symlink_to(target)
+    with pytest.raises(PermissionError, match="sensitive path"):
+        resolve_upload_path(str(link), allow_arbitrary_path=True)

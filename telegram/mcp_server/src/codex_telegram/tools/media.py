@@ -6,18 +6,19 @@ import os
 from pathlib import Path
 import signal
 
+from pydantic import StrictBool
 from telethon import functions
 
+from .. import safety
 from ..client import get_client, upload_with_retry, with_flood_wait
 from ..helpers import (
     ensure_download_dir,
     message_to_dict,
-    parse_datetime,
+    parse_schedule,
     peer_ref,
     resolve_entity,
     resolve_upload_path,
 )
-from ..safety import require_destructive
 
 
 async def _resolve_message(client, chat_ref: str, message_id: int):
@@ -100,7 +101,7 @@ async def _inspect_media_file(script: Path, media_path: str | Path, output_dir: 
 
 
 def register(mcp) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def download_media(
         chat_ref: str,
@@ -133,7 +134,7 @@ def register(mcp) -> None:
                 break
         return {"chat_ref": peer_ref(entity), "downloads": downloaded}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def download_profile_photo(
         chat_ref: str,
@@ -147,7 +148,7 @@ def register(mcp) -> None:
         file_path = await client.download_profile_photo(entity, file=target_dir, download_big=download_big)
         return {"chat_ref": peer_ref(entity), "downloaded_to": file_path}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_photo(
         chat_ref: str,
@@ -156,9 +157,12 @@ def register(mcp) -> None:
         reply_to: int | None = None,
         schedule_at: str | None = None,
         silent: bool = False,
-        allow_arbitrary_path: bool = False,
+        allow_arbitrary_path: StrictBool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a photo."""
+        """Send a photo. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_photo", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         upload_path, warning = resolve_upload_path(
@@ -172,7 +176,7 @@ def register(mcp) -> None:
                 caption=caption,
                 reply_to=reply_to,
                 silent=silent,
-                schedule=parse_datetime(schedule_at),
+                schedule=schedule,
             ),
             file_path=upload_path,
             tool_name="send_photo",
@@ -183,7 +187,7 @@ def register(mcp) -> None:
             payload["upload_warning"] = warning
         return payload
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_document(
         chat_ref: str,
@@ -193,9 +197,12 @@ def register(mcp) -> None:
         force_document: bool = True,
         schedule_at: str | None = None,
         silent: bool = False,
-        allow_arbitrary_path: bool = False,
+        allow_arbitrary_path: StrictBool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a document/file."""
+        """Send a document/file. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_document", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         upload_path, warning = resolve_upload_path(
@@ -210,7 +217,7 @@ def register(mcp) -> None:
                 reply_to=reply_to,
                 force_document=force_document,
                 silent=silent,
-                schedule=parse_datetime(schedule_at),
+                schedule=schedule,
             ),
             file_path=upload_path,
             tool_name="send_document",
@@ -221,7 +228,7 @@ def register(mcp) -> None:
             payload["upload_warning"] = warning
         return payload
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_voice(
         chat_ref: str,
@@ -230,9 +237,12 @@ def register(mcp) -> None:
         reply_to: int | None = None,
         schedule_at: str | None = None,
         silent: bool = False,
-        allow_arbitrary_path: bool = False,
+        allow_arbitrary_path: StrictBool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a voice note."""
+        """Send a voice note. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_voice", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         upload_path, warning = resolve_upload_path(
@@ -247,7 +257,7 @@ def register(mcp) -> None:
                 reply_to=reply_to,
                 voice_note=True,
                 silent=silent,
-                schedule=parse_datetime(schedule_at),
+                schedule=schedule,
             ),
             file_path=upload_path,
             tool_name="send_voice",
@@ -258,7 +268,7 @@ def register(mcp) -> None:
             payload["upload_warning"] = warning
         return payload
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_video(
         chat_ref: str,
@@ -268,9 +278,12 @@ def register(mcp) -> None:
         supports_streaming: bool = True,
         schedule_at: str | None = None,
         silent: bool = False,
-        allow_arbitrary_path: bool = False,
+        allow_arbitrary_path: StrictBool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a video."""
+        """Send a video. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_video", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         upload_path, warning = resolve_upload_path(
@@ -285,7 +298,7 @@ def register(mcp) -> None:
                 reply_to=reply_to,
                 supports_streaming=supports_streaming,
                 silent=silent,
-                schedule=parse_datetime(schedule_at),
+                schedule=schedule,
             ),
             file_path=upload_path,
             tool_name="send_video",
@@ -296,7 +309,7 @@ def register(mcp) -> None:
             payload["upload_warning"] = warning
         return payload
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_sticker(
         chat_ref: str,
@@ -304,9 +317,12 @@ def register(mcp) -> None:
         reply_to: int | None = None,
         schedule_at: str | None = None,
         silent: bool = False,
-        allow_arbitrary_path: bool = False,
+        allow_arbitrary_path: StrictBool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a sticker file."""
+        """Send a sticker file. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_sticker", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         upload_path, warning = resolve_upload_path(
@@ -319,7 +335,7 @@ def register(mcp) -> None:
                 upload_path,
                 reply_to=reply_to,
                 silent=silent,
-                schedule=parse_datetime(schedule_at),
+                schedule=schedule,
             ),
             file_path=upload_path,
             tool_name="send_sticker",
@@ -330,7 +346,7 @@ def register(mcp) -> None:
             payload["upload_warning"] = warning
         return payload
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_animation(
         chat_ref: str,
@@ -339,9 +355,12 @@ def register(mcp) -> None:
         reply_to: int | None = None,
         schedule_at: str | None = None,
         silent: bool = False,
-        allow_arbitrary_path: bool = False,
+        allow_arbitrary_path: StrictBool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a GIF/animation."""
+        """Send a GIF/animation. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_animation", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         upload_path, warning = resolve_upload_path(
@@ -355,7 +374,7 @@ def register(mcp) -> None:
                 caption=caption,
                 reply_to=reply_to,
                 silent=silent,
-                schedule=parse_datetime(schedule_at),
+                schedule=schedule,
             ),
             file_path=upload_path,
             tool_name="send_animation",
@@ -366,7 +385,7 @@ def register(mcp) -> None:
             payload["upload_warning"] = warning
         return payload
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_media_info(chat_ref: str, message_id: int) -> dict:
         """Return media/file metadata for a Telegram message."""
@@ -378,7 +397,7 @@ def register(mcp) -> None:
             "message": message_to_dict(message),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def inspect_message_media(
         chat_ref: str,
@@ -406,15 +425,15 @@ def register(mcp) -> None:
         payload["downloaded_to"] = str(file_path)
         return payload
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def set_profile_photo(
         file_path: str,
-        confirm: bool = False,
-        allow_arbitrary_path: bool = False,
+        confirm: StrictBool = False,
+        allow_arbitrary_path: StrictBool = False,
     ) -> dict:
         """Upload a new account profile photo."""
-        require_destructive("set_profile_photo", confirm)
+        safety.require_destructive("set_profile_photo", confirm)
         client = await get_client()
         upload_path, warning = resolve_upload_path(
             file_path,

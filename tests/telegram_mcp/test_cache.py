@@ -13,7 +13,7 @@ class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}
 
-    def tool(self):
+    def tool(self, *, annotations):
         def decorator(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -193,7 +193,7 @@ def test_search_cache_tool_defaults_to_full_payload_and_paginates(monkeypatch, t
 
     monkeypatch.setattr(cache_tools, "_canonical_chat_ref", lambda chat_ref: asyncio.sleep(0, result="chat:1"))
     monkeypatch.setattr(cache_tools, "_sender_ref", lambda from_user: asyncio.sleep(0, result=None))
-    monkeypatch.setattr(cache_tools, "connect_cache", lambda: cache.connect_cache(db_path))
+    monkeypatch.setattr(cache_tools, "_account_cache_path", lambda: asyncio.sleep(0, result=db_path))
 
     first = asyncio.run(_tool_from("search_cache")(chat_ref="chat:1", query="launch", limit=2))
     second = asyncio.run(
@@ -274,7 +274,7 @@ def test_sync_chat_cache_advances_delta_cursor(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr(cache_tools, "fetch_bulk_history_payload", fake_fetch_bulk_history_payload)
     monkeypatch.setattr(cache_tools, "_canonical_chat_ref", lambda chat_ref: asyncio.sleep(0, result="chat:1"))
-    monkeypatch.setattr(cache_tools, "connect_cache", lambda: cache.connect_cache(db_path))
+    monkeypatch.setattr(cache_tools, "_account_cache_path", lambda: asyncio.sleep(0, result=db_path))
 
     first = asyncio.run(_tool_from("sync_chat_cache")(chat_ref="chat:1"))
     second = asyncio.run(_tool_from("sync_chat_cache")(chat_ref="chat:1"))
@@ -309,7 +309,7 @@ def test_summarize_chat_history_handles_empty_chunk_after_count(monkeypatch, tmp
         connection.close()
 
     monkeypatch.setattr(cache_tools, "_canonical_chat_ref", lambda chat_ref: asyncio.sleep(0, result="chat:1"))
-    monkeypatch.setattr(cache_tools, "connect_cache", lambda: cache.connect_cache(db_path))
+    monkeypatch.setattr(cache_tools, "_account_cache_path", lambda: asyncio.sleep(0, result=db_path))
     monkeypatch.setattr(cache_tools, "count_cached_messages", lambda *_args, **_kwargs: 1)
     monkeypatch.setattr(cache_tools, "load_cached_message_chunk", lambda *_args, **_kwargs: [])
 
@@ -410,7 +410,7 @@ def test_sync_chat_cache_records_state_for_empty_chats(monkeypatch, tmp_path: Pa
 
     monkeypatch.setattr(cache_tools, "fetch_bulk_history_payload", fake_fetch_bulk_history_payload)
     monkeypatch.setattr(cache_tools, "_canonical_chat_ref", lambda chat_ref: asyncio.sleep(0, result="chat:1"))
-    monkeypatch.setattr(cache_tools, "connect_cache", lambda: cache.connect_cache(db_path))
+    monkeypatch.setattr(cache_tools, "_account_cache_path", lambda: asyncio.sleep(0, result=db_path))
 
     result = asyncio.run(_tool_from("sync_chat_cache")(chat_ref="chat:1"))
 
@@ -454,7 +454,7 @@ def test_search_cache_auto_sync_is_bounded_to_one_batch(monkeypatch, tmp_path: P
     monkeypatch.setattr(cache_tools, "fetch_bulk_history_payload", fake_fetch_bulk_history_payload)
     monkeypatch.setattr(cache_tools, "_canonical_chat_ref", lambda chat_ref: asyncio.sleep(0, result="chat:1"))
     monkeypatch.setattr(cache_tools, "_sender_ref", lambda from_user: asyncio.sleep(0, result=None))
-    monkeypatch.setattr(cache_tools, "connect_cache", lambda: cache.connect_cache(db_path))
+    monkeypatch.setattr(cache_tools, "_account_cache_path", lambda: asyncio.sleep(0, result=db_path))
 
     result = asyncio.run(
         _tool_from("search_cache")(chat_ref="chat:1", query="hello", auto_sync_seconds=60)
@@ -478,3 +478,91 @@ def test_cache_dir_and_db_file_are_owner_only(monkeypatch, tmp_path: Path):
 
     assert (db_path.parent.stat().st_mode & 0o777) == 0o700
     assert (db_path.stat().st_mode & 0o777) == 0o600
+
+
+async def test_cache_is_scoped_to_authenticated_account(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    legacy = cache.cache_db_path()
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"unattributed legacy cache")
+    client = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=101)))
+    monkeypatch.setattr(cache_tools, "get_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(cache_tools, "_canonical_chat_ref", AsyncMock(return_value="chat:1"))
+    monkeypatch.setattr(cache_tools, "fetch_bulk_history_payload", AsyncMock(return_value={
+        "messages": [_payload(1, day=18, text="sample")], "count": 1, "to_id": 1, "truncated": False
+    }))
+    sync = _tool_from("sync_chat_cache")
+    search = _tool_from("search_cache")
+    status = _tool_from("cache_status")
+    await sync(chat_ref="chat:1")
+    assert (await search(query="sample"))["count"] == 1
+    assert (await status())["chat_count"] == 1
+    client.get_me.return_value = SimpleNamespace(id=202)
+    assert (await search(query="sample"))["messages"] == []
+    assert (await status())["chat_count"] == 0
+    assert (await status())["cache_path"] == str(cache.cache_db_path(202))
+    client.get_me.return_value = None
+    for tool in (search, status):
+        with pytest.raises(RuntimeError, match="authenticated account"):
+            await tool()
+    assert legacy.read_bytes() == b"unattributed legacy cache"
+
+
+@pytest.mark.parametrize("failure", ["fetch", "invalid_message", "account_change"])
+async def test_full_sync_preserves_previous_data_on_failed_first_batch(monkeypatch, tmp_path, failure):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    client = SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(id=101)))
+    monkeypatch.setattr(cache_tools, "get_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(cache_tools, "_canonical_chat_ref", AsyncMock(return_value="chat:1"))
+
+    async def fetch(**kwargs):
+        if failure == "fetch":
+            raise RuntimeError("test fetch failure")
+        if failure == "account_change":
+            client.get_me.return_value = SimpleNamespace(id=202)
+        row = _payload(2, day=19, text="replacement")
+        if failure == "invalid_message":
+            row["date"] = None
+        return {"messages": [row], "count": 1, "to_id": 2, "truncated": False}
+
+    monkeypatch.setattr(cache_tools, "fetch_bulk_history_payload", fetch)
+    db = cache.connect_cache(cache.cache_db_path(101))
+    try:
+        cache.ensure_cache_schema(db)
+        with db:
+            cache.upsert_cached_messages(db, [_payload(1, day=18, text="before")])
+            cache.update_chat_sync_state(db, "chat:1", 1)
+        sync = _tool_from("sync_chat_cache")
+        with pytest.raises(RuntimeError, match="confirm=True"):
+            await sync(chat_ref="chat:1", full=True)
+        client.get_me.assert_not_awaited()
+        with pytest.raises((ValueError, RuntimeError), match="fetch failure|valid date|account changed"):
+            await sync(chat_ref="chat:1", full=True, confirm=True)
+        assert [row["text"] for row in cache.search_cached_messages(db)] == ["before"]
+        assert cache.get_chat_sync_state(db, "chat:1")["max_cached_id"] == 1
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("field", ["chat_ref", "from_user"])
+async def test_blank_filter_cannot_broaden_cache_search(field):
+    with pytest.raises(ValueError, match="must not be blank"):
+        await _tool_from("search_cache")(**{field: ""})
+
+
+def test_cache_refuses_link_to_another_database(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    path = cache.cache_db_path(101)
+    path.parent.mkdir(parents=True)
+    other = cache.cache_db_path(202)
+    other.write_bytes(b"unrelated")
+    path.symlink_to(other)
+    with pytest.raises(PermissionError, match="symlinked"):
+        cache.connect_cache(path)
+    assert other.read_bytes() == b"unrelated"

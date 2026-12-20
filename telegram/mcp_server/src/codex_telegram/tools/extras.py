@@ -2,18 +2,20 @@ from __future__ import annotations
 
 import random
 
+from pydantic import StrictBool
 from telethon import functions, types
 
+from .. import safety
 from ..client import get_client, with_flood_wait
 from ..helpers import (
     coerce_message_ids,
     draft_to_dict,
     message_to_dict,
     parse_datetime,
+    parse_schedule,
     peer_ref,
     resolve_entity,
 )
-from ..safety import require_destructive
 
 
 def _text_with_entities(value: str) -> types.TextWithEntities:
@@ -29,7 +31,7 @@ def _draft_items(drafts) -> list:
 
 
 def register(mcp) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_poll(
         chat_ref: str,
@@ -41,8 +43,11 @@ def register(mcp) -> None:
         public_voters: bool = False,
         schedule_at: str | None = None,
         close_at: str | None = None,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a Telegram poll."""
+        """Send a Telegram poll. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_poll", confirm)
+        schedule = parse_schedule(schedule_at)
         if len(options) < 2:
             raise ValueError("A poll needs at least two options.")
 
@@ -68,7 +73,7 @@ def register(mcp) -> None:
                 media=types.InputMediaPoll(poll=poll),
                 message=message,
                 reply_to=types.InputReplyToMessage(reply_to_msg_id=reply_to) if reply_to else None,
-                schedule_date=parse_datetime(schedule_at),
+                schedule_date=schedule,
             )
         )
         sent_messages = [update.message for update in getattr(result, "updates", []) if hasattr(update, "message")]
@@ -80,7 +85,7 @@ def register(mcp) -> None:
             "message": message_to_dict(message_obj) if message_obj else None,
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def vote_poll(chat_ref: str, message_id: int, option_indices: list[int]) -> dict:
         """Vote in a poll by option index."""
@@ -100,10 +105,11 @@ def register(mcp) -> None:
         await client(functions.messages.SendVoteRequest(peer=input_peer, msg_id=message_id, options=selected))
         return {"chat_ref": peer_ref(entity), "message_id": message_id, "voted_indices": option_indices}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
-    async def close_poll(chat_ref: str, message_id: int) -> dict:
-        """Close an open poll."""
+    async def close_poll(chat_ref: str, message_id: int, confirm: StrictBool = False) -> dict:
+        """Close an open poll. Requires destructive opt-in and confirm=true."""
+        safety.require_destructive("close_poll", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         input_peer = await client.get_input_entity(entity)
@@ -133,7 +139,7 @@ def register(mcp) -> None:
         )
         return {"chat_ref": peer_ref(entity), "message_id": message_id, "closed": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def add_reaction(chat_ref: str, message_id: int, emoji: str, big: bool = False) -> dict:
         """Add a reaction to a message."""
@@ -150,7 +156,7 @@ def register(mcp) -> None:
         )
         return {"chat_ref": peer_ref(entity), "message_id": message_id, "reaction": emoji}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def remove_reaction(chat_ref: str, message_id: int) -> dict:
         """Remove the account's reaction from a message."""
@@ -166,15 +172,19 @@ def register(mcp) -> None:
         )
         return {"chat_ref": peer_ref(entity), "message_id": message_id, "reaction_removed": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def save_draft(
         chat_ref: str,
         text: str,
         reply_to: int | None = None,
         link_preview: bool = True,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Save a draft for a chat."""
+        """Save a draft for a chat. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("save_draft", confirm)
+        if not text.strip():
+            raise ValueError("Use clear_draft to remove a draft.")
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         input_peer = await client.get_input_entity(entity)
@@ -188,17 +198,18 @@ def register(mcp) -> None:
         )
         return {"chat_ref": peer_ref(entity), "draft_saved": True, "text": text}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
-    async def clear_draft(chat_ref: str) -> dict:
-        """Clear the draft for a chat."""
+    async def clear_draft(chat_ref: str, confirm: StrictBool = False) -> dict:
+        """Clear the draft for a chat. Requires destructive opt-in and confirm=true."""
+        safety.require_destructive("clear_draft", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         input_peer = await client.get_input_entity(entity)
         await client(functions.messages.SaveDraftRequest(peer=input_peer, message=""))
         return {"chat_ref": peer_ref(entity), "draft_cleared": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_drafts(chat_ref: str | None = None) -> dict:
         """List drafts for one chat or across all chats."""
@@ -207,7 +218,7 @@ def register(mcp) -> None:
         items = _draft_items(drafts)
         return {"count": len(items), "drafts": [draft_to_dict(draft) for draft in items]}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def schedule_message(
         chat_ref: str,
@@ -215,8 +226,11 @@ def register(mcp) -> None:
         schedule_at: str,
         reply_to: int | None = None,
         parse_mode: str | None = "md",
+        confirm: StrictBool = False,
     ) -> dict:
-        """Schedule a text message."""
+        """Schedule a text message. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("schedule_message", confirm)
+        schedule = parse_schedule(schedule_at, required=True)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         message = await client.send_message(
@@ -224,19 +238,19 @@ def register(mcp) -> None:
             text,
             reply_to=reply_to,
             parse_mode=parse_mode,
-            schedule=parse_datetime(schedule_at),
+            schedule=schedule,
         )
         return message_to_dict(message)
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def cancel_scheduled(
         chat_ref: str,
         message_ids: list[int] | None = None,
-        confirm: bool = False,
+        confirm: StrictBool = False,
     ) -> dict:
         """Cancel scheduled messages by id, or all scheduled messages in a dialog."""
-        require_destructive("cancel_scheduled", confirm)
+        safety.require_destructive("cancel_scheduled", confirm)
         if message_ids is not None and not message_ids:
             raise ValueError(
                 "message_ids must not be empty. Omit it entirely to cancel "

@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import math
+from pathlib import Path
 
+from pydantic import StrictBool
+
+from .. import safety
 from ..cache import (
     aggregate_cached_messages,
+    cache_db_path,
     cache_status as build_cache_status,
     clear_chat_cache,
     connect_cache,
@@ -19,6 +24,14 @@ from ..cache import (
 from ..client import get_client
 from ..helpers import peer_ref, resolve_entity_fuzzy
 from .messages import fetch_bulk_history_payload
+
+
+async def _account_cache_path() -> Path:
+    client = await get_client()
+    me = await client.get_me()
+    if me is None or not getattr(me, "id", None):
+        raise RuntimeError("Cannot access Telegram cache without an authenticated account.")
+    return cache_db_path(me.id)
 
 
 async def _canonical_chat_ref(chat_ref: str) -> str:
@@ -36,27 +49,27 @@ async def _sender_ref(from_user: str | None) -> str | None:
 
 
 def register(mcp) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     async def sync_chat_cache(
         chat_ref: str,
         full: bool = False,
         use_takeout: bool = False,
         max_messages_per_batch: int = 5_000,
         max_batches: int | None = None,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Sync one Telegram chat into the local SQLite cache."""
+        """Sync one chat locally. A full rebuild replaces its cache and requires confirm=true."""
+        if full:
+            safety.require_confirmation("sync_chat_cache(full=True)", confirm)
         if max_messages_per_batch <= 0:
             raise ValueError("max_messages_per_batch must be > 0")
         if max_batches is not None and max_batches <= 0:
             raise ValueError("max_batches must be > 0")
         canonical_chat_ref = await _canonical_chat_ref(chat_ref)
-        connection = connect_cache()
+        path = await _account_cache_path()
+        connection = connect_cache(path)
         try:
             ensure_cache_schema(connection)
-            if full:
-                with connection:
-                    clear_chat_cache(connection, canonical_chat_ref)
-
             state = get_chat_sync_state(connection, canonical_chat_ref)
             cursor = 0 if full or state is None else state["max_cached_id"]
             fetched_count = 0
@@ -73,12 +86,19 @@ def register(mcp) -> None:
                     takeout=use_takeout,
                     tool_name="sync_chat_cache",
                 )
+                # A reconnect may have selected another account during a long sync.
+                if await _account_cache_path() != path:
+                    raise RuntimeError("Telegram account changed during cache sync. Retry.")
                 batch_count += 1
                 messages = batch["messages"]
-                if messages:
-                    with connection:
+                with connection:
+                    # Keep the old cache intact if fetching or storing the replacement fails.
+                    if full and batch_count == 1:
+                        clear_chat_cache(connection, canonical_chat_ref)
+                    if messages:
                         upsert_cached_messages(connection, messages)
                         update_chat_sync_state(connection, canonical_chat_ref, batch["to_id"])
+                if messages:
                     fetched_count += len(messages)
                     cursor = batch["to_id"]
 
@@ -134,7 +154,7 @@ def register(mcp) -> None:
         finally:
             connection.close()
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     async def search_cache(
         chat_ref: str | None = None,
         query: str | None = None,
@@ -147,18 +167,22 @@ def register(mcp) -> None:
         compact: bool = False,
         text_limit: int = 240,
     ) -> dict:
-        """Search cached Telegram messages with optional FTS5 matching."""
+        """Search this account's cache. Positive auto_sync_seconds can persist new history."""
+        for label, value in (("chat_ref", chat_ref), ("from_user", from_user)):
+            if value is not None and not value.strip():
+                raise ValueError(f"{label} must not be blank")
         if limit <= 0:
             raise ValueError("limit must be > 0")
         if offset < 0:
             raise ValueError("offset must be >= 0")
         resolved_chat_ref = await _canonical_chat_ref(chat_ref) if chat_ref else None
         resolved_sender_ref = await _sender_ref(from_user)
+        path = await _account_cache_path()
         auto_synced = False
         auto_sync_truncated = False
         if resolved_chat_ref and auto_sync_seconds > 0:
             needs_sync = False
-            sync_connection = connect_cache()
+            sync_connection = connect_cache(path)
             try:
                 ensure_cache_schema(sync_connection)
                 state = get_chat_sync_state(sync_connection, resolved_chat_ref)
@@ -173,10 +197,12 @@ def register(mcp) -> None:
                     chat_ref=resolved_chat_ref,
                     max_batches=1,
                 )
+                if await _account_cache_path() != path:
+                    raise RuntimeError("Telegram account changed during cache search. Retry.")
                 auto_synced = True
                 auto_sync_truncated = bool(sync_result.get("truncated"))
 
-        connection = connect_cache()
+        connection = connect_cache(path)
         try:
             ensure_cache_schema(connection)
             messages = search_cached_messages(
@@ -210,7 +236,7 @@ def register(mcp) -> None:
         finally:
             connection.close()
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     async def aggregate_cache(
         chat_ref: str,
         min_date: str | None = None,
@@ -219,7 +245,8 @@ def register(mcp) -> None:
     ) -> dict:
         """Aggregate cached Telegram messages by day, week, or sender."""
         canonical_chat_ref = await _canonical_chat_ref(chat_ref)
-        connection = connect_cache()
+        path = await _account_cache_path()
+        connection = connect_cache(path)
         try:
             ensure_cache_schema(connection)
             buckets = aggregate_cached_messages(
@@ -238,17 +265,18 @@ def register(mcp) -> None:
         finally:
             connection.close()
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.PRIVATE_READ)
     async def cache_status() -> dict:
-        """Show cache path, db size, and sync status for cached chats."""
-        connection = connect_cache()
+        """Show the active account’s cache path, size and sync status."""
+        path = await _account_cache_path()
+        connection = connect_cache(path)
         try:
             ensure_cache_schema(connection)
-            return build_cache_status(connection)
+            return build_cache_status(connection, path)
         finally:
             connection.close()
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     async def summarize_chat_history(
         chat_ref: str,
         min_date: str | None = None,
@@ -263,7 +291,8 @@ def register(mcp) -> None:
             raise ValueError("chunk_index must be >= 0")
 
         canonical_chat_ref = await _canonical_chat_ref(chat_ref)
-        connection = connect_cache()
+        path = await _account_cache_path()
+        connection = connect_cache(path)
         try:
             ensure_cache_schema(connection)
             state = get_chat_sync_state(connection, canonical_chat_ref)

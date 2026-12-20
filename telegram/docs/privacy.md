@@ -1,25 +1,21 @@
-# Telegram Plugin Privacy Policy
+# Privacy for Unofficial Telegram Tools
 
-This plugin runs locally in Codex and uses the Telegram API credentials and user session configured on your machine.
+This local plugin uses the Telegram API to access the account you connect. Only use it with data you have permission to process. Check the [Telegram API terms](https://core.telegram.org/api/terms) and [content restrictions](https://telegram.org/tos/content-licensing) before using an AI workflow.
 
-## Data Access
+## What the tools access
 
-The plugin can read Telegram dialogs, messages, contacts, media metadata, downloaded media, drafts, reactions, polls, and account metadata when you invoke the relevant tools. It can also send messages or change Telegram state when you ask it to use write-capable tools.
+Tools can retrieve account details, dialogs, messages, contacts, media, drafts, reactions and polls for search, summaries and chat management. They can send or change content as your account. Intended recipients may see messages, media, votes, membership and profile changes. The plugin returns tool results to your agent host, which can process those results through its model provider. Review the host’s own sharing, retention and deletion controls before connecting.
 
-## Local Storage
+## What stays on the machine
 
-Telegram session data is stored in the operating-system keyring when available. If the keyring is unavailable, the plugin stores an encrypted session file at `~/.config/codex-telegram/session.enc` using `CODEX_TELEGRAM_MASTER_KEY`.
+- The local login command uses Telegram API credentials, phone number, login code and, when needed, two-step password. Enter them only in your terminal. The plugin persists session credentials and account metadata in the OS keyring or an encrypted fallback file at `~/.config/codex-telegram/session.enc`. Never share the session, API hash or master key.
+- Sync and optional search auto-sync store message history and sender metadata in SQLite under `~/.cache/codex-telegram/cache-<account-id>.db` by default. The file name includes your account ID. This is plaintext unless you configure SQLCipher, `CODEX_TELEGRAM_CACHE_ENCRYPT=1` and `CODEX_TELEGRAM_MASTER_KEY` before creating the cache. Changing settings does not encrypt existing files. Older unscoped `cache.db` files remain on disk and are ignored by message tools.
+- Downloads, transcripts, frames and contact sheets are local files. The default download directory is `~/Downloads/codex-telegram`. The shared backend can write diagnostics to `~/.config/codex-telegram/run/backend.log`. Custom paths and environment options can change storage locations.
 
-Cached message history is stored locally at `~/.cache/codex-telegram/cache.db` by default. Cache encryption is optional and requires `CODEX_TELEGRAM_CACHE_ENCRYPT=1`, `CODEX_TELEGRAM_MASTER_KEY`, and `pysqlcipher3`.
+## Network and retention
 
-## Network Use
+Telethon communicates with Telegram, directly or through an optional proxy you configure. The plugin operates without a publisher-hosted message service. Setup may download software packages. Optional media inspection can download transcription dependencies and model weights and processes the selected files locally.
 
-The plugin talks to Telegram through Telethon and the official Telegram user-account API. It does not send Telegram message contents to a separate plugin-owned backend.
+The plugin sets no automatic expiry for saved credentials, cache files, downloads, generated media or logs. They remain until replaced or removed. The CLI logout command clears saved local credentials. Stop running backends and remove environment overrides as appropriate. To revoke access, use Telegram’s active-session controls or the separately authorized MCP logout tool. Logout does not erase cached messages or downloaded files.
 
-## User Control
-
-You can clear Telegram auth with the plugin logout flow. You can delete the local message cache by removing `~/.cache/codex-telegram/cache.db` and its SQLite WAL/shm sidecar files.
-
-## Limitations
-
-Codex itself may process message content when you ask the assistant to summarize, search, draft, or reason over Telegram data. Review Codex and OpenAI data settings separately from this plugin policy.
+Stop the backend before removing a cache and its matching SQLite `-wal` and `-shm` files. Delete downloaded files, derived media and logs separately. Deleting local files does not remove content held by Telegram, recipients or your agent host. Never post credentials or private chat data in public support issues.

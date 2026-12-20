@@ -11,6 +11,7 @@ from telethon.tl.custom.draft import Draft
 from telethon.tl.custom.message import Message
 
 from .client import invalidate_dialog_cache, list_all_dialogs
+from .runtime_paths import config_dir, message_cache_dir
 
 
 def utc_now() -> datetime:
@@ -33,6 +34,16 @@ def parse_datetime(value: str | None) -> datetime | None:
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC)
+
+
+def parse_schedule(value: str | None, *, required: bool = False) -> datetime | None:
+    """Do not let a blank or elapsed schedule become an immediate send."""
+    if value is None and not required:
+        return None
+    when = parse_datetime(value)
+    if when is None or when <= utc_now():
+        raise ValueError("schedule_at must be a future ISO 8601 timestamp.")
+    return when
 
 
 def to_iso(value: datetime | None) -> str | None:
@@ -114,6 +125,11 @@ def resolve_upload_path(file_path: str, *, allow_arbitrary_path: bool) -> tuple[
         raise FileNotFoundError(f"Upload path does not exist: {target}")
     if not target.is_file():
         raise IsADirectoryError(f"Upload path is not a file: {target}")
+
+    # Never upload this plugin's own credential, runtime or cache files, even
+    # via a sandbox symlink, a custom storage location or an explicit override.
+    if any(target.is_relative_to(root.resolve()) for root in (config_dir(), message_cache_dir())):
+        raise PermissionError("refusing to read sensitive path in Telegram storage")
 
     home = Path.home().resolve()
     try:
@@ -237,7 +253,7 @@ def user_to_dict(entity: types.User) -> dict[str, Any]:
     }
 
 
-def dialog_to_dict(dialog: Dialog) -> dict[str, Any]:
+def dialog_to_dict(dialog: Dialog, *, include_preview: bool = True) -> dict[str, Any]:
     entity = dialog.entity
     data: dict[str, Any] = {
         "chat_ref": peer_ref(entity),
@@ -251,9 +267,10 @@ def dialog_to_dict(dialog: Dialog) -> dict[str, Any]:
         "unread_mentions_count": dialog.unread_mentions_count,
         "pinned": dialog.pinned,
         "archived": dialog.folder_id == 1,
-        "draft": dialog.draft.text if dialog.draft else None,
     }
-    if dialog.message:
+    if include_preview:
+        data["draft"] = dialog.draft.text if dialog.draft else None
+    if include_preview and dialog.message:
         data["last_message"] = message_to_dict(dialog.message)
     return data
 

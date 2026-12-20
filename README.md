@@ -1,4 +1,9 @@
-# Telegram Agent Plugin
+# Unofficial Telegram Tools
+
+This independent local plugin uses the Telegram API. Check the [API terms](https://core.telegram.org/api/terms)
+and [content and AI restrictions](https://telegram.org/tos/content-licensing) before use.
+Only process data you are authorized to use for the intended purpose. Use synthetic
+data for development and review. See [directory preparation](review/README.md) for eligibility limits.
 
 Use your personal Telegram account from your coding agent. The same bundle
 works in three kinds of clients:
@@ -27,8 +32,8 @@ If you just want the shortest path:
 1. Create Telegram API credentials at `my.telegram.org/apps`
 2. Run the login wizard once (`codex-telegram login`)
 3. Hook the server into your client:
-   - **Codex**: install the plugin from your local marketplace, then use `@Telegram` in a fresh thread
-   - **Grok Bot / Cursor**: add a custom stdio MCP server that runs `uv run --project <repo>/telegram/mcp_server codex-telegram serve`
+   - **Codex**: install the plugin from your local marketplace, then use `@Unofficial Telegram Tools` in a fresh thread
+   - **Grok Bot / Cursor**: add a custom stdio MCP server that runs `uv run --locked --project <repo>/telegram/mcp_server codex-telegram serve`
 
 The exact commands are below. The Python CLI is still named `codex-telegram`
 for historical reasons; it is the same server regardless of which client
@@ -79,7 +84,7 @@ its environment.
 From a repo checkout:
 
 ```bash
-uv run --project ./telegram/mcp_server codex-telegram login
+uv run --locked --project ./telegram/mcp_server codex-telegram login
 ```
 
 You will be prompted for:
@@ -90,10 +95,10 @@ You will be prompted for:
 4. the Telegram login code
 5. 2FA password, if your account uses it
 
-Successful output looks like:
+Use a private terminal. Login prompts hide input and refuse an echoing fallback. Avoid passing credentials as CLI arguments, where shell history and process listings may expose them. Keep the resulting account information private. Example output follows.
 
 ```text
-{'ok': True, 'storage': 'keyring', 'user_id': 123, 'username': 'yourname', 'display_name': 'Your Name', 'phone': '+15555555555'}
+{"ok": true, "storage": "keyring", "user_id": 123, "username": "example", "display_name": "Example", "phone": "+15*******55"}
 ```
 
 If you already installed the plugin into Codex and want to authenticate the
@@ -211,7 +216,7 @@ If you skipped the checkout login in Step 2 and want to log in against the
 bundle Codex installed, run this exact command:
 
 ```bash
-uv run --project "$(
+uv run --locked --project "$(
 python3 - <<'PY'
 from pathlib import Path
 
@@ -231,23 +236,23 @@ PY
 Start a fresh Codex thread and try one of these:
 
 ```text
-@Telegram summarize my unread Telegram messages from today
+@Unofficial Telegram Tools summarize my unread Telegram messages from today
 ```
 
 ```text
-@Telegram find Telegram messages from Alice about the launch
+@Unofficial Telegram Tools find Telegram messages from Alice about the launch
 ```
 
 ```text
-@Telegram cache the Design chat, then search it for launch blockers from last month
+@Unofficial Telegram Tools cache the Design chat, then search it for launch blockers from last month
 ```
 
 ```text
-@Telegram draft a Telegram reply to the design thread
+@Unofficial Telegram Tools draft a Telegram reply to the design thread
 ```
 
 ```text
-@Telegram watch this Telegram bubble and transcribe what it says
+@Unofficial Telegram Tools watch this Telegram bubble and transcribe what it says
 ```
 
 Or call the bundled skills directly:
@@ -294,13 +299,13 @@ directly — no Codex plugin machinery required.
 ```bash
 git clone https://github.com/bchewy/telegram-agent-plugin.git
 cd telegram-agent-plugin
-uv sync --project ./telegram/mcp_server
+uv sync --locked --project ./telegram/mcp_server
 ```
 
 ### 2. Log in once
 
 ```bash
-uv run --project ./telegram/mcp_server codex-telegram login
+uv run --locked --project ./telegram/mcp_server codex-telegram login
 ```
 
 Same wizard as Step 2 above: API ID and hash from `my.telegram.org/apps`,
@@ -312,7 +317,7 @@ keyring or in `~/.config/codex-telegram/session.enc`.
 Add a local **stdio** MCP server in your client with:
 
 - **command**: `uv`
-- **args**: `run --project /absolute/path/to/telegram-agent-plugin/telegram/mcp_server codex-telegram serve`
+- **args**: `run --locked --project /absolute/path/to/telegram-agent-plugin/telegram/mcp_server codex-telegram serve`
 - **env** (optional):
   - `CODEX_TELEGRAM_MASTER_KEY` — only if your session is stored in the
     encrypted file (no OS keyring) and the key is not otherwise available to
@@ -333,6 +338,7 @@ looks like:
       "command": "uv",
       "args": [
         "run",
+        "--locked",
         "--project",
         "/absolute/path/to/telegram-agent-plugin/telegram/mcp_server",
         "codex-telegram",
@@ -351,7 +357,7 @@ with an unrelated working directory, so relative paths break.
 From the shell:
 
 ```bash
-uv run --project ./telegram/mcp_server codex-telegram whoami
+uv run --locked --project ./telegram/mcp_server codex-telegram whoami
 ```
 
 From the agent, in a fresh conversation, ask it to call the `get_me` tool (or
@@ -379,7 +385,7 @@ your own account's user id, username, and display name.
   see the [Telethon proxy docs](https://docs.telethon.dev/en/stable/basic/signing-in.html#signing-in-behind-a-proxy).
 - **First `uv run` is slow**: `uv` resolves and builds the project virtualenv
   on first launch. If your client enforces a short startup timeout, run
-  `uv sync --project ./telegram/mcp_server` once beforehand.
+  `uv sync --locked --project ./telegram/mcp_server` once beforehand.
 
 ---
 
@@ -402,12 +408,12 @@ To prevent this, `codex-telegram serve` is a thin stdio proxy by default:
   collapse to one process, extra backends exit immediately.
 - If the backend dies, the next request from any proxy restarts it (stale
   sockets are cleaned up by the new lock holder, so clients never overlap).
-- At startup each proxy also terminates leftover *legacy* per-agent
-  `codex-telegram serve` processes from before this design, matched
-  structurally against `/proc/<pid>/cmdline` and the process environment so it
-  can never hit an unrelated process, another proxy, or a serve bound to a
-  different config dir. Set `CODEX_TELEGRAM_LEGACY_CLEANUP=0` to disable the
-  sweep.
+- Close any old direct-stdio processes before connecting the shared backend.
+  Legacy process cleanup is opt-in. Only enable it if you intend to terminate matching old servers.
+- After an upgrade, login change or local credential removal, stop the old backend
+  and restart your host so the running client and its configuration are refreshed.
+  Local CLI logout clears stored credentials. It cannot revoke an already running
+  client or remove an environment override.
 
 Nothing changes in how you register the server: clients still launch
 `codex-telegram serve` over stdio.
@@ -422,7 +428,7 @@ Environment variables (all optional):
 | `CODEX_TELEGRAM_BACKEND_LOG` | `<config dir>/run/backend.log` | Backend stdout/stderr log. |
 | `CODEX_TELEGRAM_BACKEND_START_TIMEOUT` | `30` | Seconds a proxy waits for the backend to come up before failing the request. |
 | `CODEX_TELEGRAM_PROXY_TIMEOUT` | `600` | Per-request timeout (seconds) between proxy and backend. |
-| `CODEX_TELEGRAM_LEGACY_CLEANUP` | `1` | Set to `0` to skip the legacy-serve sweep at proxy startup. |
+| `CODEX_TELEGRAM_LEGACY_CLEANUP` | `0` | Set to `1` to allow the proxy to stop matching legacy direct-stdio processes on startup. |
 
 The backend inherits the environment (config dir, master key, API
 credentials) of whichever proxy starts it, so give every host the same
@@ -464,16 +470,14 @@ format:
 | `plugin.json` | Agent Plugins clients | Portable manifest (`$schema` = `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`, closed field set) |
 | `mcp.json` | Agent Plugins clients | Portable MCP config (`stdio` server launched via `uv`, `${PLUGIN_ROOT}`/`${PLUGIN_DATA}` placeholders) |
 | `skills/<name>/SKILL.md` | Both | Agent Skills, discovered as immediate children of `skills/` by both formats |
-| `.codex-plugin/plugin.json` | Codex | Codex-native manifest, including marketplace `interface` metadata (display name, logo, screenshots, prompts) |
+| `.codex-plugin/plugin.json` | Codex | Codex-native manifest, including marketplace `interface` metadata (display name, logo, prompts) |
 | `.mcp.json` | Codex | Codex-native MCP config, including Codex-only fields (`env_vars` passthrough allowlist, `startup_timeout_sec`, `tool_timeout_sec`) |
 
 Notes on the split:
 
-- Codex does not currently document an Agent Plugins `extensions` namespace,
-  so its UI/marketplace metadata stays in `.codex-plugin/plugin.json` instead
-  of being duplicated under an invented `extensions` key. If Codex publishes a
-  reverse-domain namespace later, that metadata can move into the portable
-  manifest's `extensions` field.
+- The local Codex listing is in `.codex-plugin/plugin.json`. The separate draft
+  builder adds directory metadata under `extensions.com.openai` in a portable
+  copy. It leaves the installed configuration untouched.
 - The portable `mcp.json` declares no secret values. Telegram credentials come
   from the login wizard (keyring / encrypted session file), not from the
   package. The `TG_API_ID`-style environment overrides listed below reach the
@@ -502,24 +506,26 @@ exactly as before; nothing about the Codex install flow changed.
 
 ```bash
 # show storage status
-uv run --project ./telegram/mcp_server codex-telegram storage
+uv run --locked --project ./telegram/mcp_server codex-telegram storage
 
 # inspect the authenticated account
-uv run --project ./telegram/mcp_server codex-telegram whoami
+uv run --locked --project ./telegram/mcp_server codex-telegram whoami
 
 # log out / clear the stored session
-uv run --project ./telegram/mcp_server codex-telegram logout
+uv run --locked --project ./telegram/mcp_server codex-telegram logout
 
 # run tests (run from telegram/mcp_server so the pytest config and coverage
 # settings in its pyproject.toml are picked up; this also writes
 # telegram/coverage/coverage.xml for Plugin Eval)
-cd telegram/mcp_server && uv run pytest
+cd telegram/mcp_server
+uv sync --locked --extra dev
+uv run --locked --extra dev pytest
 ```
 
 ### Installed-bundle flow (Codex)
 
 ```bash
-uv run --project "$(
+uv run --locked --project "$(
 python3 - <<'PY'
 from pathlib import Path
 candidates = [p for p in Path.home().glob('.codex/plugins/cache/*/telegram/*/mcp_server') if p.is_dir()]
@@ -543,7 +549,7 @@ If the OS keyring is unavailable:
 
 ```bash
 # preferred: let the login flow prompt if keyring is unavailable
-uv run --project ./telegram/mcp_server codex-telegram login
+uv run --locked --project ./telegram/mcp_server codex-telegram login
 ```
 
 or:
@@ -551,7 +557,7 @@ or:
 ```bash
 read -rsp "Telegram session master key: " CODEX_TELEGRAM_MASTER_KEY; echo
 export CODEX_TELEGRAM_MASTER_KEY
-uv run --project ./telegram/mcp_server codex-telegram login
+uv run --locked --project ./telegram/mcp_server codex-telegram login
 unset CODEX_TELEGRAM_MASTER_KEY
 ```
 
@@ -574,19 +580,46 @@ Do not pass the master key as a CLI flag. It ends up in shell history and `ps`.
 | `TELEGRAM_MTPROXY_HOST`            | Optional: MTProxy hostname for networks that block direct MTProto. All three `TELEGRAM_MTPROXY_*` vars must be set together.                   |
 | `TELEGRAM_MTPROXY_PORT`            | Optional: MTProxy port. All three `TELEGRAM_MTPROXY_*` vars must be set together.                                                              |
 | `TELEGRAM_MTPROXY_SECRET`          | Optional: MTProxy secret. Treat it like a credential — env only, never commit it. All three `TELEGRAM_MTPROXY_*` vars must be set together.    |
-| `XDG_CACHE_HOME`                   | Optional (standard XDG var): changes where the local message cache lives (default `~/.cache/codex-telegram/cache.db`).                        |
+| `XDG_CACHE_HOME`                   | Optional (standard XDG var): changes where the local message cache lives (default `~/.cache/codex-telegram/cache-<account-id>.db`).                        |
 
 
-## Local cache: use it for broad, old, repeated, or aggregate work
+## Action approval in 0.2.0
 
-The local SQLite cache lives at `~/.cache/codex-telegram/cache.db` and is per chat.
+`list_dialogs` omits drafts and last messages unless you explicitly request
+`include_preview=true`. Uploads cannot read the plugin's configuration or message
+cache directories, even with the arbitrary path override.
+
+Keep drafts in the conversation unless the user explicitly requests saving a Telegram draft.
+The MCP tools for sending text, replies, forwards, polls and media, scheduling,
+editing messages and saving drafts now require the JSON boolean `confirm: true`.
+Review the exact target, text, attachments and timing before setting it. Missing,
+false and string values fail. Omitted schedules mean immediate delivery on ordinary
+sends. Supply a future ISO timestamp with a time zone for scheduled sends.
+The confirmation flag records the caller's decision. A trusted host must obtain
+user approval. The server cannot independently prove that a person consented.
+
+High-impact tools including deletes, logout, clearing drafts and closing polls
+also require `CODEX_TELEGRAM_ALLOW_DESTRUCTIVE=1`. Deleting messages first verifies
+every ID in the specified dialog. A failed group deletion only attempts to
+leave with separate approval and `leave_on_failure: true`. Other writes such as
+reactions and profile updates still rely on host approval. Check Telegram before
+retrying a write whose outcome is uncertain.
+
+## Local cache and upgrades
+
+The local SQLite cache lives at `~/.cache/codex-telegram/cache-<account-id>.db` and separates chats by account.
+All cache tools verify the active Telegram account, including searches without a chat filter.
+The old unscoped `cache.db` is never imported or assigned to a new account. It stays on disk.
+Resync authorized chats as needed. Stop the backend before manually removing obsolete databases
+and their matching `-wal` and `-shm` files. Logout does not delete caches.
+Encryption is opt-in. Enabling it does not convert an existing plaintext database.
 Use live search for quick recent lookups or when you do not know the dialog yet. Use the cache when the dialog is known and the task is broad, old, repeated, exhaustive, a summary, or an aggregate.
 
 - `cache_status` shows which chats are cached, message counts, and last sync times.
-- `sync_chat_cache(chat_ref)` incrementally adds new messages for one chat. Use `full=True` only when you intentionally want to rebuild that chat’s cache. The first sync of a chat bootstraps by iterating messages with `iter_messages(limit=max_messages_per_batch)` (default 5000) — for chats larger than that batch, the response sets `older_history_uncached: true` and exposes `oldest_fetched_id` so callers can detect the cap; older history is not currently backfilled by this tool.
+- `sync_chat_cache(chat_ref)` incrementally adds new messages for one chat. Use `full=True, confirm=True` only when you intentionally want to rebuild that chat’s cache. The first sync of a chat bootstraps by iterating messages with `iter_messages(limit=max_messages_per_batch)` (default 5000) — for chats larger than that batch, the response sets `older_history_uncached: true` and exposes `oldest_fetched_id` so callers can detect the cap; older history is not currently backfilled by this tool.
 - `search_cache(chat_ref, query, from_user, min_date, max_date, auto_sync_seconds=600, compact=True)` searches locally and can auto-sync the chat first if the cache is missing or stale. Use `compact=True` for token-efficient previews; use `next_offset` to continue paginated results.
 - `summarize_chat_history(chat_ref, min_date, max_date, chunk_index=0)` returns SQL-paginated cache-backed chunks for map-reduce summaries.
-- `aggregate_cache(chat_ref, min_date, max_date, group_by="day|week|sender")` returns local counts without re-querying Telegram.
+- `aggregate_cache(chat_ref, min_date, max_date, group_by="day|week|sender")` counts cached rows after checking the account and resolving the chat.
 
 For unknown-dialog searches, first use live search or `list_dialogs` to identify candidate chats, then sync/search those chats through the cache.
 
@@ -596,9 +629,9 @@ If you want the cache encrypted at rest, install `pysqlcipher3`, set `CODEX_TELE
 
 ### Check runtime, auth, and cache diagnostics
 
-Use the `telegram_diagnostics` MCP tool when the plugin may be running from a stale installed bundle, when auth is unclear, or when you want to verify whether the local message cache is encrypted. It returns the package version, plugin root, session-storage state, cache path, cache size, and cache encryption status without requiring a working Telegram login. Pass `include_account=True` if you also want it to attempt an authenticated account check.
+Use `telegram_diagnostics` to check the installed version and cache settings. By default it reports local runtime and storage information and the legacy unscoped cache path. Pass `include_account=True` for an authenticated check of the active account and its cache. The encryption flag reports configuration, not a disk inspection.
 
-### I installed the plugin but `@Telegram` does not show up (Codex)
+### I installed the plugin but `@Unofficial Telegram Tools` does not show up (Codex)
 
 Open a fresh Codex thread first. Plugin and skill context can lag in older threads.
 
@@ -644,7 +677,7 @@ Do not rely on that alone. Plugin-bundled MCP servers can be present at runtime 
 
 1. `/plugins` shows `Telegram` installed
 2. the plugin page lists `telegram_personal`
-3. a fresh thread can use `@Telegram`
+3. a fresh thread can use `@Unofficial Telegram Tools`
 
 ### Keyring issues
 

@@ -65,3 +65,12 @@ def test_shared_backend_opt_out(monkeypatch, env_var, value):
 def test_shared_backend_explicit_enable(monkeypatch):
     monkeypatch.setenv("CODEX_TELEGRAM_SHARED_BACKEND", "1")
     assert shared_backend_enabled()
+
+
+def test_legacy_process_cleanup_is_opt_in(monkeypatch):
+    from codex_telegram.stdio_proxy import LEGACY_CLEANUP_ENV_VAR, legacy_cleanup_enabled
+
+    monkeypatch.delenv(LEGACY_CLEANUP_ENV_VAR, raising=False)
+    assert not legacy_cleanup_enabled()
+    monkeypatch.setenv(LEGACY_CLEANUP_ENV_VAR, "1")
+    assert legacy_cleanup_enabled()

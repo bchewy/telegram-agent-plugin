@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import getpass
 from typing import Any
 
 from telethon import TelegramClient, errors, utils as tg_utils
@@ -10,19 +9,14 @@ from . import __version__
 from .helpers import utc_now
 from .models import StoredSession
 from .proxy import mtproxy_client_kwargs
-from .session_store import SessionStoreError, load_session, save_session
+from .session_store import SessionStoreError, load_session, prompt_secret, save_session
 
 
-def _prompt(label: str, default: str | None = None, secret: bool = False) -> str:
-    suffix = f" [{default}]" if default else ""
-    prompt = f"{label}{suffix}: "
-    value = getpass.getpass(prompt) if secret else input(prompt)
-    value = value.strip()
-    if value:
-        return value
-    if default is not None:
-        return default
-    raise ValueError(f"{label} is required")
+def _prompt(label: str) -> str:
+    value = prompt_secret(f"{label}: ").strip()
+    if not value:
+        raise ValueError(f"{label} is required")
+    return value
 
 
 def _build_client(session: StringSession, api_id: int, api_hash: str) -> TelegramClient:
@@ -45,7 +39,11 @@ async def login_interactive(
     phone: str | None = None,
     master_key: str | None = None,
 ) -> dict[str, Any]:
-    api_id = api_id or int(_prompt("Telegram API ID"))
+    if not api_id:
+        try:
+            api_id = int(_prompt("Telegram API ID"))
+        except ValueError:
+            raise ValueError("Enter a numeric Telegram API ID.") from None
     api_hash = api_hash or _prompt("Telegram API hash")
     phone = phone or _prompt("Phone number (E.164, e.g. +15555555555)")
 
@@ -59,7 +57,7 @@ async def login_interactive(
         try:
             await client.sign_in(phone=phone, code=code, phone_code_hash=sent_code.phone_code_hash)
         except errors.SessionPasswordNeededError:
-            password = _prompt("Telegram 2FA password", secret=True)
+            password = _prompt("Telegram 2FA password")
             await client.sign_in(password=password)
 
         me = await client.get_me()
@@ -104,7 +102,7 @@ async def login_interactive(
         errors.FloodWaitError,
         SessionStoreError,
     ) as exc:
-        raise RuntimeError(f"Telegram login failed: {exc}") from exc
+        raise RuntimeError(f"Telegram login failed: {type(exc).__name__}") from None
     finally:
         await client.disconnect()
 

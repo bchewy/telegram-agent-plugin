@@ -154,7 +154,7 @@ class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}
 
-    def tool(self):
+    def tool(self, *, annotations):
         def decorator(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -202,7 +202,7 @@ async def test_send_video_recovers_from_mid_upload_connection_drop(
     )
     monkeypatch.setattr(media, "message_to_dict", lambda message: {"id": message.id})
 
-    result = await send_video(chat_ref="@friend", file_path=str(upload_file))
+    result = await send_video(chat_ref="@friend", file_path=str(upload_file), confirm=True)
 
     assert result == {"id": 99}
     assert len(send_file_calls) == 2

@@ -7,6 +7,7 @@ from json import JSONDecodeError
 import os
 from pathlib import Path
 from typing import Any
+import warnings
 
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
@@ -99,8 +100,18 @@ def _write_encrypted_file(record: StoredSession, master_key: str) -> None:
         raise
 
 
+def prompt_secret(prompt: str) -> str:
+    # getpass otherwise warns and falls back to echoing secrets on stdin.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except getpass.GetPassWarning:
+            raise SessionStoreError("Run login in a terminal with hidden input.") from None
+
+
 def _prompt_master_key(prompt: str = "Telegram session master key: ") -> str:
-    value = getpass.getpass(prompt).strip()
+    value = prompt_secret(prompt).strip()
     if not value:
         raise SessionStoreError("A Telegram session master key is required to continue.")
     return value

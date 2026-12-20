@@ -13,7 +13,7 @@ class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}
 
-    def tool(self):
+    def tool(self, *, annotations):
         def decorator(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -56,7 +56,7 @@ def test_list_dialogs_filters_query_before_applying_limit(monkeypatch):
     monkeypatch.setattr(
         dialogs,
         "dialog_to_dict",
-        lambda dialog: {"title": dialog.title, "display_name": dialog.title},
+        lambda dialog, **kwargs: {"title": dialog.title, "display_name": dialog.title},
     )
 
     result = asyncio.run(_tool_from("list_dialogs")(limit=2, query="launch"))
@@ -72,7 +72,7 @@ def test_list_dialogs_without_query_respects_limit(monkeypatch):
     monkeypatch.setattr(
         dialogs,
         "dialog_to_dict",
-        lambda dialog: {"title": dialog.title, "display_name": dialog.title},
+        lambda dialog, **kwargs: {"title": dialog.title, "display_name": dialog.title},
     )
 
     result = asyncio.run(_tool_from("list_dialogs")(limit=2))
@@ -145,3 +145,20 @@ def test_archive_dialog_invalidates_dialog_cache(monkeypatch):
 
     assert result == {"chat_ref": "user:5", "archived": True}
     assert invalidated == [True]
+
+
+async def test_dialog_discovery_omits_content_unless_requested(monkeypatch):
+    dialog = SimpleNamespace(
+        entity=types.User(id=9, first_name="Sample"), title="Sample",
+        unread_count=1, unread_mentions_count=0, pinned=False, folder_id=None,
+        draft=SimpleNamespace(text="private draft"), message=object(),
+    )
+    client = SimpleNamespace(get_dialogs=_async_value([dialog]))
+    monkeypatch.setattr(dialogs, "get_client", _async_value(client))
+    monkeypatch.setattr("codex_telegram.helpers.message_to_dict", lambda msg: {"id": 1})
+    tool = _tool_from("list_dialogs")
+    row = (await tool())["dialogs"][0]
+    assert "draft" not in row and "last_message" not in row
+    assert row["unread_count"] == 1
+    preview = (await tool(include_preview=True))["dialogs"][0]
+    assert preview["draft"] == "private draft" and preview["last_message"] == {"id": 1}

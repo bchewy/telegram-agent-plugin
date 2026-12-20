@@ -9,6 +9,7 @@ import sqlite3
 from typing import Any
 
 from .helpers import parse_datetime, to_iso
+from .runtime_paths import message_cache_dir
 from .session_store import MASTER_KEY_ENV_VAR
 
 CACHE_ENCRYPT_ENV_VAR = "CODEX_TELEGRAM_CACHE_ENCRYPT"
@@ -66,19 +67,14 @@ _MIGRATIONS = {
 }
 
 
-def cache_db_path() -> Path:
-    xdg_cache_home = os.getenv("XDG_CACHE_HOME")
-    base_dir = Path(xdg_cache_home).expanduser() if xdg_cache_home else Path.home() / ".cache"
-    cache_dir = base_dir / "codex-telegram"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    # The cache holds private message content; keep it owner-only even when
-    # encryption is not enabled. Best-effort: failure to tighten permissions
-    # must not break cache access itself.
-    try:
-        os.chmod(cache_dir, 0o700)
-    except OSError:
-        pass
-    return cache_dir / CACHE_FILE_NAME
+def cache_db_path(account_id: int | None = None) -> Path:
+    """The unscoped legacy path is for diagnostics only. Never infer its owner."""
+    if account_id is not None and (type(account_id) is not int or account_id <= 0):
+        raise ValueError("Invalid cache account ID.")
+    cache_dir = message_cache_dir()
+    if account_id is None:
+        return cache_dir / CACHE_FILE_NAME
+    return cache_dir / f"cache-{account_id}.db"
 
 
 def cache_encryption_enabled() -> bool:
@@ -96,21 +92,23 @@ def _cache_driver():
         ) from exc
 
 
-def connect_cache(path: str | Path | None = None):
+def connect_cache(path: str | Path):
     driver = _cache_driver()
-    target = path if path is not None else cache_db_path()
-    target_str = str(target)
+    target_str = str(path)
     if target_str != ":memory:":
-        expanded = Path(target_str).expanduser().resolve()
-        expanded.parent.mkdir(parents=True, exist_ok=True)
+        expanded = Path(target_str).expanduser()
+        expanded.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if expanded.parent == message_cache_dir():
+            if expanded.parent.is_symlink() or expanded.is_symlink():
+                raise PermissionError("Refusing symlinked Telegram cache storage.")
+            if os.name == "posix":
+                expanded.parent.chmod(0o700)
+        target_str = str(expanded)
 
     connection = driver.connect(target_str)
-    if target_str != ":memory:":
-        try:
-            os.chmod(expanded, 0o600)
-        except OSError:
-            pass
     try:
+        if target_str != ":memory:" and os.name == "posix":
+            expanded.chmod(0o600)
         # The pysqlcipher3 driver rejects stdlib sqlite3.Row, so always use
         # the connected driver's own Row type.
         connection.row_factory = driver.Row
@@ -501,8 +499,7 @@ def aggregate_cached_messages(
     raise ValueError(f"Unsupported group_by value: {group_by}")
 
 
-def cache_status(connection) -> dict[str, Any]:
-    path = cache_db_path()
+def cache_status(connection, path: Path) -> dict[str, Any]:
     rows = connection.execute(
         """
         SELECT

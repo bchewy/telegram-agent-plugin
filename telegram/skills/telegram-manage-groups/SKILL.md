@@ -11,6 +11,6 @@ description: Use when Telegram groups, channels, members, or admins are requeste
    - `set_chat_title` / `set_chat_about` for metadata updates
    - `get_members` / `get_admins` for inspection
    - `leave_chat` / `delete_chat` for exit/removal flows
-3. Restate destructive actions before executing them, especially member removals or deleting/leaving chats.
+3. Obtain explicit approval for the exact target and action before making changes. Destructive tools require operator opt-in and `confirm=true`. Never enable this yourself. Approval to delete a group does not authorize leaving it on failure. Leave `leave_on_failure` false unless the user explicitly approved both actions.
 4. If Telegram rejects the action due to missing admin rights, surface that directly and suggest the smallest next step.
 5. After any mutation, summarize the resulting state instead of just saying it succeeded.

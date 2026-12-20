@@ -70,7 +70,7 @@ def shared_backend_enabled() -> bool:
 
 
 def legacy_cleanup_enabled() -> bool:
-    return _env_flag_enabled((LEGACY_CLEANUP_ENV_VAR,))
+    return os.getenv(LEGACY_CLEANUP_ENV_VAR, "").strip().casefold() in {"1", "true", "yes", "on"}
 
 
 def _err(message: str) -> None:
@@ -154,22 +154,20 @@ class Relay:
                 f"check {backend_log_path()}"
             )
 
-    # Transport failures that mean the backend is gone (dead socket, stale
-    # pooled connection to a killed process). Deliberately excludes timeouts:
-    # retrying a slow tool call could execute it twice.
-    _RETRYABLE_ERRORS = (
-        httpx.ConnectError,
-        httpx.ReadError,
-        httpx.WriteError,
-        httpx.RemoteProtocolError,
-        FileNotFoundError,
-    )
+    # Only a connection failure proves the backend never got a tool call.
+    # A lost reply after a send must not replay it.
+    _CONNECT_ERRORS = (httpx.ConnectError, FileNotFoundError)
+    _UNCERTAIN_ERRORS = (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 
-    async def post(self, raw: str) -> httpx.Response:
+    async def post(self, raw: str, *, tool_call: bool) -> httpx.Response:
         for attempt in range(2):
             try:
                 return await self.client.post(MCP_URL, content=raw.encode("utf-8"), headers=HEADERS)
-            except self._RETRYABLE_ERRORS:
+            except self._CONNECT_ERRORS + self._UNCERTAIN_ERRORS as exc:
+                if tool_call and isinstance(exc, self._UNCERTAIN_ERRORS):
+                    raise RuntimeError(
+                        "Tool outcome unknown. Check Telegram before retrying."
+                    ) from None
                 if attempt:
                     raise
                 # Backend died mid-session (or never started): restart and retry.
@@ -181,13 +179,15 @@ class Relay:
             msg = json.loads(raw)
         except ValueError:
             return
+        requests = msg if isinstance(msg, list) else [msg]
         ids = [
             m.get("id")
-            for m in (msg if isinstance(msg, list) else [msg])
+            for m in requests
             if isinstance(m, dict) and "id" in m and "method" in m
         ]
         try:
-            resp = await self.post(raw)
+            tool_call = any(isinstance(m, dict) and m.get("method") == "tools/call" for m in requests)
+            resp = await self.post(raw, tool_call=tool_call)
             if resp.status_code == 202 or not resp.content:
                 return  # notification; nothing to relay back
             ctype = resp.headers.get("content-type", "")

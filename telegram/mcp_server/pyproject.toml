@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "codex-telegram"
-version = "0.1.0"
+version = "0.2.0"
 description = "Telethon-powered Telegram MCP server bundled as a Codex plugin."
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -15,6 +15,7 @@ dependencies = [
   "cryptography>=44.0.0",
   "keyring>=25.6.0",
   "mcp[cli]>=1.12.0,<2.0.0",
+  "pydantic>=2.7",
   "telethon>=1.43.0"
 ]
 
@@ -35,6 +36,7 @@ packages = ["src/codex_telegram"]
 [tool.pytest.ini_options]
 addopts = "-q --cov=codex_telegram --cov-report=term-missing --cov-report=xml:../coverage/coverage.xml"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["src"]
 testpaths = [
   "tests",

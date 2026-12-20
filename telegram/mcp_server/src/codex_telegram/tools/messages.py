@@ -4,8 +4,10 @@ import asyncio
 from datetime import timedelta
 from itertools import islice
 
+from pydantic import StrictBool
 from telethon import errors, functions, types, utils as tg_utils
 
+from .. import safety
 from ..client import (
     TelegramFloodWaitError,
     get_client,
@@ -20,13 +22,13 @@ from ..helpers import (
     iter_message_dicts,
     message_to_dict,
     parse_datetime,
+    parse_schedule,
     peer_ref,
     resolve_entity,
     resolve_entity_fuzzy,
     resolve_input_peer,
     to_iso,
 )
-from ..safety import require_destructive
 
 # Telegram serializes date offsets at one-second granularity, so sub-second
 # padding truncates to a no-op on the wire. Pad a full second past the bound
@@ -593,7 +595,7 @@ async def fetch_bulk_history_payload(
 
 
 def register(mcp) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_history(
         chat_ref: str,
@@ -670,7 +672,7 @@ def register(mcp) -> None:
             "messages": iter_message_dicts(page),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_message_context(chat_ref: str, message_id: int, context_size: int = 3) -> dict:
         """Fetch messages around a specific Telegram message."""
@@ -698,7 +700,7 @@ def register(mcp) -> None:
             "messages": iter_message_dicts(combined),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_unread(chat_ref: str | None = None, limit: int = 100) -> dict:
         """Fetch unread messages for one chat or across all dialogs with a flat aggregate list."""
@@ -823,7 +825,7 @@ def register(mcp) -> None:
             "errors": dialog_errors,
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def search_messages_global(
         query: str,
@@ -864,7 +866,7 @@ def register(mcp) -> None:
             "messages": iter_message_dicts(found),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def search_messages_in_chat(
         chat_ref: str,
@@ -908,7 +910,7 @@ def register(mcp) -> None:
             "messages": iter_message_dicts(found),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.PRIVATE_ADD)
     @with_flood_wait
     async def init_takeout_session(
         contacts: bool = False,
@@ -931,7 +933,7 @@ def register(mcp) -> None:
             await takeout.get_messages("me", limit=1)
         return {"ok": True, "takeout": takeout_kwargs}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.PRIVATE_CHANGE)
     @with_flood_wait
     async def end_takeout_session(success: bool = True) -> dict:
         """Finish the active Telegram takeout session, if any."""
@@ -941,7 +943,7 @@ def register(mcp) -> None:
         ended = await client.end_takeout(success=success)
         return {"ok": bool(ended), "ended": bool(ended), "success": success}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_ADD)
     @with_flood_wait
     async def bulk_fetch_history(
         chat_ref: str,
@@ -963,7 +965,7 @@ def register(mcp) -> None:
             takeout=takeout,
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def send_message(
         chat_ref: str,
@@ -973,8 +975,11 @@ def register(mcp) -> None:
         schedule_at: str | None = None,
         link_preview: bool = False,
         silent: bool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Send a text message."""
+        """Send a text message. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("send_message", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         message = await client.send_message(
@@ -984,11 +989,11 @@ def register(mcp) -> None:
             parse_mode=parse_mode,
             link_preview=link_preview,
             silent=silent,
-            schedule=parse_datetime(schedule_at),
+            schedule=schedule,
         )
         return message_to_dict(message)
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def reply_message(
         chat_ref: str,
@@ -997,18 +1002,21 @@ def register(mcp) -> None:
         parse_mode: str | None = "md",
         schedule_at: str | None = None,
         link_preview: bool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Reply to a specific Telegram message."""
+        """Reply to a specific Telegram message. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("reply_message", confirm)
         return await send_message(
             chat_ref=chat_ref,
             text=text,
             reply_to=reply_to_message_id,
+            confirm=confirm,
             parse_mode=parse_mode,
             schedule_at=schedule_at,
             link_preview=link_preview,
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def edit_message(
         chat_ref: str,
@@ -1016,8 +1024,10 @@ def register(mcp) -> None:
         text: str,
         parse_mode: str | None = "md",
         link_preview: bool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Edit a previously sent Telegram message."""
+        """Edit a previously sent Telegram message. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("edit_message", confirm)
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
         message = await client.edit_message(
@@ -1029,19 +1039,35 @@ def register(mcp) -> None:
         )
         return message_to_dict(message)
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def delete_messages(
         chat_ref: str,
         message_ids: int | list[int],
         revoke: bool = True,
-        confirm: bool = False,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Delete one or more messages."""
-        require_destructive("delete_messages", confirm)
+        """Delete only verified messages in one chat. Requires destructive opt-in and confirm=true."""
+        safety.require_destructive("delete_messages", confirm)
+        ids = coerce_message_ids(message_ids)
+        if not ids or any(mid <= 0 for mid in ids) or len(set(ids)) != len(ids):
+            raise ValueError("Provide unique positive message IDs.")
         client = await get_client()
         entity = await resolve_entity(client, chat_ref)
-        ids = coerce_message_ids(message_ids)
+        # Telethon deletion in private chats and basic groups uses account-wide
+        # IDs. Check every peer before issuing even the first destructive batch.
+        expected_peer = peer_ref(entity)
+        for offset in range(0, len(ids), 100):
+            batch = ids[offset:offset + 100]
+            found = _as_message_list(await client.get_messages(entity, ids=batch))
+            if len(found) != len(batch) or any(
+                _is_empty_message(msg)
+                or msg.id != mid
+                or getattr(msg, "peer_id", None) is None
+                or peer_ref(msg.peer_id) != expected_peer
+                for msg, mid in zip(found, batch)
+            ):
+                raise ValueError("Could not verify every message in the requested chat. Nothing deleted.")
         result = await client.delete_messages(entity, ids, revoke=revoke)
         # delete_messages returns one AffectedMessages per 100-id batch;
         # pts_count carries the number of messages actually deleted.
@@ -1053,7 +1079,7 @@ def register(mcp) -> None:
             "deleted_count": deleted_count,
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def forward_messages(
         from_chat_ref: str,
@@ -1061,8 +1087,11 @@ def register(mcp) -> None:
         message_ids: int | list[int],
         silent: bool = False,
         schedule_at: str | None = None,
+        confirm: StrictBool = False,
     ) -> dict:
-        """Forward messages from one chat to another."""
+        """Forward messages from one chat to another. Require explicit approval before passing confirm=true."""
+        safety.require_confirmation("forward_messages", confirm)
+        schedule = parse_schedule(schedule_at)
         client = await get_client()
         source = await resolve_entity(client, from_chat_ref)
         target = await resolve_entity(client, to_chat_ref)
@@ -1072,7 +1101,7 @@ def register(mcp) -> None:
             ids,
             from_peer=source,
             silent=silent,
-            schedule=parse_datetime(schedule_at),
+            schedule=schedule,
         )
         # Telethon returns None entries for messages it could not forward
         # (deleted source messages, protected content, ...).
@@ -1086,7 +1115,7 @@ def register(mcp) -> None:
             "messages": iter_message_dicts(sent),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def mark_as_read(chat_ref: str, message_id: int | None = None) -> dict:
         """Mark messages as read up to an optional message id."""
@@ -1096,7 +1125,7 @@ def register(mcp) -> None:
         invalidate_dialog_cache(client)
         return {"chat_ref": peer_ref(entity), "max_id": message_id, "marked_read": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_message_by_id(chat_ref: str, message_id: int) -> dict:
         """Fetch one message by id."""
@@ -1107,7 +1136,7 @@ def register(mcp) -> None:
             raise RuntimeError(f"Message {message_id} was not found in {chat_ref}.")
         return message_to_dict(message)
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def pin_message(chat_ref: str, message_id: int, notify: bool = False) -> dict:
         """Pin a message in a chat."""
@@ -1116,7 +1145,7 @@ def register(mcp) -> None:
         await client.pin_message(entity, message_id, notify=notify)
         return {"chat_ref": peer_ref(entity), "message_id": message_id, "pinned": True}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_CHANGE)
     @with_flood_wait
     async def unpin_message(chat_ref: str, message_id: int | None = None, notify: bool = False) -> dict:
         """Unpin one message or all pinned messages."""
@@ -1125,7 +1154,7 @@ def register(mcp) -> None:
         await client.unpin_message(entity, message_id, notify=notify)
         return {"chat_ref": peer_ref(entity), "message_id": message_id, "pinned": False}
 
-    @mcp.tool()
+    @mcp.tool(annotations=safety.OPEN_READ)
     @with_flood_wait
     async def get_pinned_messages(chat_ref: str, limit: int = 20) -> dict:
         """Fetch pinned messages in a dialog."""

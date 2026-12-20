@@ -11,7 +11,7 @@ class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}
 
-    def tool(self):
+    def tool(self, *, annotations):
         def decorator(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -81,7 +81,7 @@ def test_delete_chat_reports_fallback_success(monkeypatch):
     monkeypatch.setattr(groups, "peer_ref", lambda entity: f"chat:{entity.id}")
     monkeypatch.setattr(groups.types, "Chat", _FakeChat)
 
-    result = asyncio.run(_delete_chat_tool()(chat_ref="chat:1", confirm=True))
+    result = asyncio.run(_delete_chat_tool()(chat_ref="chat:1", confirm=True, leave_on_failure=True))
 
     assert result["deleted"] is False
     assert result["fell_back_to_leave"] is True
@@ -106,7 +106,7 @@ def test_delete_chat_reports_fallback_failure(monkeypatch):
     monkeypatch.setattr(groups, "peer_ref", lambda entity: f"chat:{entity.id}")
     monkeypatch.setattr(groups.types, "Chat", _FakeChat)
 
-    result = asyncio.run(_delete_chat_tool()(chat_ref="chat:1", confirm=True))
+    result = asyncio.run(_delete_chat_tool()(chat_ref="chat:1", confirm=True, leave_on_failure=True))
 
     assert result["deleted"] is False
     assert result["fell_back_to_leave"] is True
@@ -148,3 +148,18 @@ def test_delete_chat_rejects_non_group_refs_instead_of_falling_back(monkeypatch)
         asyncio.run(_delete_chat_tool()(chat_ref="user:42", confirm=True))
 
     assert deleted_dialogs == []
+
+
+async def test_delete_failure_does_not_imply_permission_to_leave(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    client = _DeleteClient(delete_error=ValueError("cannot delete"))
+    client.delete_dialog = AsyncMock()
+    monkeypatch.setenv("CODEX_TELEGRAM_ALLOW_DESTRUCTIVE", "1")
+    monkeypatch.setattr(groups, "get_client", _async_value(client))
+    monkeypatch.setattr(groups, "resolve_entity", _async_value(_FakeChat()))
+    monkeypatch.setattr(groups, "get_chat_id", lambda entity: entity.id)
+    monkeypatch.setattr(groups.types, "Chat", _FakeChat)
+    with pytest.raises(ValueError, match="cannot delete"):
+        await _delete_chat_tool()(chat_ref="chat:1", confirm=True)
+    client.delete_dialog.assert_not_awaited()

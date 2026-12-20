@@ -12,6 +12,7 @@ build/
 .idea/
 .cursor/
 uv.lock
+!/telegram/mcp_server/uv.lock
 .coverage
 coverage.xml
 coverage/

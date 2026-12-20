@@ -9,7 +9,7 @@ class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}
 
-    def tool(self):
+    def tool(self, *, annotations):
         def decorator(fn):
             self.tools[fn.__name__] = fn
             return fn
@@ -56,7 +56,7 @@ def test_telegram_diagnostics_can_report_auth_error(monkeypatch, tmp_path):
     monkeypatch.setattr(account, "describe_storage", lambda: {})
 
     async def fake_get_client():
-        raise RuntimeError("not authenticated")
+        raise RuntimeError("private backend details")
 
     monkeypatch.setattr(account, "get_client", fake_get_client)
 
@@ -64,7 +64,7 @@ def test_telegram_diagnostics_can_report_auth_error(monkeypatch, tmp_path):
 
     assert result["account_error"] == {
         "type": "RuntimeError",
-        "message": "not authenticated",
+        "message": "Account check failed. Check local login and connectivity.",
     }
 
 
@@ -74,6 +74,7 @@ def test_logout_reports_local_clear_failure_instead_of_raising(monkeypatch):
     class _Client:
         async def log_out(self):
             calls["logged_out"] = True
+            return True
 
     async def fake_get_client():
         return _Client()
@@ -96,4 +97,20 @@ def test_logout_reports_local_clear_failure_instead_of_raising(monkeypatch):
     assert calls == {"logged_out": True, "disconnected": True}
     assert result["logged_out"] is True
     assert result["cleared_local_session"] is False
-    assert "disk said no" in result["clear_error"]
+    assert "OSError" in result["clear_error"]
+    assert "disk said no" not in result["clear_error"]
+
+
+async def test_failed_remote_logout_keeps_local_session(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    import pytest
+
+    client = SimpleNamespace(log_out=AsyncMock(return_value=False))
+    clear = Mock()
+    monkeypatch.setenv("CODEX_TELEGRAM_ALLOW_DESTRUCTIVE", "1")
+    monkeypatch.setattr(account, "get_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(account, "clear_session", clear)
+    with pytest.raises(RuntimeError, match="did not confirm"):
+        await _tool_from("logout")(confirm=True)
+    clear.assert_not_called()
