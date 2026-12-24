@@ -38,3 +38,13 @@ def test_tools_behind_the_destructive_gate_are_never_read_only():
                 gated.add(node.args[0].value)
     assert gated
     assert not gated & annotations.READ_ONLY
+
+
+async def test_tools_that_can_open_a_takeout_session_are_never_read_only():
+    takeout = {
+        name
+        for name, tool in (await _listed()).items()
+        if {"takeout", "use_takeout"} & set(tool.inputSchema["properties"])
+    }
+    assert "bulk_fetch_history" in takeout
+    assert not takeout & annotations.READ_ONLY

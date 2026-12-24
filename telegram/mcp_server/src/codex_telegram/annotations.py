@@ -15,7 +15,6 @@ from mcp.types import ToolAnnotations
 READ_ONLY = frozenset(
     {
         "aggregate_cache",
-        "bulk_fetch_history",
         "cache_status",
         "get_admins",
         "get_contacts",
@@ -48,6 +47,8 @@ ADDITIVE = frozenset(
         "add_member",
         "add_reaction",
         "archive_dialog",
+        # Reads only, but takeout=True opens a takeout session on the account.
+        "bulk_fetch_history",
         "create_channel",
         "create_group",
         "download_media",
