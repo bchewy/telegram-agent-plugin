@@ -491,7 +491,7 @@ credentials) of whichever proxy starts it, so give every host the same
   already running keeps serving the old version's tools to every client, new
   sessions included. Close the agent sessions that still run the old version
   (they would start it again), use the command above, then open a new session.
-  From 0.2.0 on, the plugin tells the agent when the versions do not
+  From 0.2.0 on, a new session tells the agent when the versions do not
   match, with the exact command for your setup.
 
 - **Verify there is exactly one backend / Telegram connection**:
