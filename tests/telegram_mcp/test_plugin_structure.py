@@ -3,7 +3,8 @@
 Validates the portable Agent Plugins 1.0.0 files (plugin.json, mcp.json)
 against the vendored published schemas, checks the spec constraints that JSON
 Schema cannot express, and keeps the Codex-native manifests
-(.codex-plugin/plugin.json, .mcp.json) in sync with the portable ones.
+(.codex-plugin/plugin.json, codex.mcp.json) and the files Claude Code and Grok
+read (.claude-plugin/, .mcp.json) in sync with the portable ones.
 
 Spec: https://agent-plugins.org/specification
 """
@@ -44,7 +45,13 @@ def codex_manifest() -> dict:
 
 
 @pytest.fixture(scope="module")
-def codex_mcp() -> dict:
+def codex_mcp(codex_manifest: dict) -> dict:
+    return _load(PLUGIN_ROOT / codex_manifest["mcpServers"])
+
+
+@pytest.fixture(scope="module")
+def claude_mcp() -> dict:
+    """The file that Claude Code and Grok both load by default."""
     return _load(PLUGIN_ROOT / ".mcp.json")
 
 
@@ -181,3 +188,29 @@ class TestDualLayoutSync:
             ]
 
         assert normalize(portable["args"]) == normalize(codex["args"])
+
+
+class TestClaudeAndGrok:
+    def test_same_server_launch_as_portable(self, portable_mcp: dict, claude_mcp: dict) -> None:
+        portable = json.dumps(portable_mcp["mcpServers"])
+        expected = json.loads(portable.replace("${PLUGIN_", "${CLAUDE_PLUGIN_"))
+        for server in expected.values():
+            del server["cwd"]  # neither client documents cwd for plugin servers
+        assert claude_mcp["mcpServers"] == expected
+
+    def test_no_plugin_relative_paths(self, claude_mcp: dict) -> None:
+        """Both clients start servers in the user's project, so "./" misses the plugin."""
+        for name, server in claude_mcp["mcpServers"].items():
+            for value in (server["command"], *server["args"]):
+                assert not value.startswith("."), f"{name}: {value}"
+
+    def test_manifest_matches_portable(self, portable_manifest: dict) -> None:
+        claude = _load(PLUGIN_ROOT / ".claude-plugin" / "plugin.json")
+        assert claude == {k: v for k, v in portable_manifest.items() if k != "$schema"}
+
+    def test_marketplace_lists_this_plugin(self, portable_manifest: dict) -> None:
+        repo_root = PLUGIN_ROOT.parent
+        marketplace = _load(repo_root / ".claude-plugin" / "marketplace.json")
+        (entry,) = marketplace["plugins"]
+        assert entry["name"] == portable_manifest["name"]
+        assert (repo_root / entry["source"]).resolve() == PLUGIN_ROOT

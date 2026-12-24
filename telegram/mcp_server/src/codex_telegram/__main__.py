@@ -24,7 +24,7 @@ def _redact_phone(phone: str | None) -> str | None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="codex-telegram",
-        description="Telethon-backed Telegram MCP server for Codex.",
+        description="Telethon-backed Telegram MCP server for coding agents.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

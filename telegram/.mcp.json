@@ -3,33 +3,16 @@
     "telegram_personal": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "--project", "./mcp_server", "codex-telegram", "serve"],
-      "env_vars": [
-        "TG_API_ID",
-        "TG_API_HASH",
-        "CODEX_TELEGRAM_SESSION",
-        "CODEX_TELEGRAM_MASTER_KEY",
-        "CODEX_TELEGRAM_ALLOW_DESTRUCTIVE",
-        "CODEX_TELEGRAM_CACHE_ENCRYPT",
-        "CODEX_TELEGRAM_UPLOAD_DIR",
-        "CODEX_TELEGRAM_CONFIG_DIR",
-        "CODEX_TELEGRAM_MEDIA_SCRIPTS_DIR",
-        "CODEX_TELEGRAM_SHARED_BACKEND",
-        "TELEGRAM_MCP_SHARED_BACKEND",
-        "CODEX_TELEGRAM_BACKEND_SOCK",
-        "CODEX_TELEGRAM_BACKEND_LOCK",
-        "CODEX_TELEGRAM_BACKEND_LOG",
-        "CODEX_TELEGRAM_BACKEND_START_TIMEOUT",
-        "CODEX_TELEGRAM_PROXY_TIMEOUT",
-        "CODEX_TELEGRAM_LEGACY_CLEANUP",
-        "TELEGRAM_MTPROXY_HOST",
-        "TELEGRAM_MTPROXY_PORT",
-        "TELEGRAM_MTPROXY_SECRET",
-        "XDG_CACHE_HOME"
+      "args": [
+        "run",
+        "--project",
+        "${CLAUDE_PLUGIN_ROOT}/mcp_server",
+        "codex-telegram",
+        "serve"
       ],
-      "cwd": "./",
-      "startup_timeout_sec": 20,
-      "tool_timeout_sec": 90
+      "env": {
+        "UV_PROJECT_ENVIRONMENT": "${CLAUDE_PLUGIN_DATA}/uv-env"
+      }
     }
   }
 }
