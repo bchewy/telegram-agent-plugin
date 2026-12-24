@@ -357,3 +357,14 @@ def test_relative_path_override_does_not_depend_on_the_working_directory(tmp_pat
     monkeypatch.setenv("CODEX_TELEGRAM_BACKEND_LOCK", "locks/tg.lock")
     monkeypatch.chdir(tmp_path)
     assert backend_lock_path() == (tmp_path / "config" / "locks" / "tg.lock").resolve()
+
+
+def test_relative_config_dir_is_shared_by_proxy_and_backend(shared_env, monkeypatch):
+    env, config_dir, _ = shared_env
+    monkeypatch.chdir(config_dir.parent)
+    proxy = ProxyClient({**env, "CODEX_TELEGRAM_CONFIG_DIR": config_dir.name})
+    try:
+        assert proxy.initialize()["result"]["serverInfo"]["name"] == "telegram"
+        assert len(_backend_pids(config_dir)) == 1
+    finally:
+        proxy.close()

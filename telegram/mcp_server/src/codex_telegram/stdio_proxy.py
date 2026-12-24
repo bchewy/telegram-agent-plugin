@@ -29,6 +29,7 @@ import httpx
 from . import __version__
 from .legacy_serve import kill_legacy_serves, register_proxy
 from .runtime_paths import backend_lock_path, backend_log_path, backend_socket_path, config_dir
+from .session_store import CONFIG_DIR_ENV_VAR
 
 SHARED_BACKEND_ENV_VARS = (
     "CODEX_TELEGRAM_SHARED_BACKEND",
@@ -107,6 +108,8 @@ def start_backend_process() -> None:
             start_new_session=True,
             close_fds=True,
             cwd=str(config_dir()),
+            # Absolute, because a relative value would be resolved again from cwd.
+            env={**os.environ, CONFIG_DIR_ENV_VAR: str(config_dir())},
         )
     finally:
         os.close(log_fd)
