@@ -158,7 +158,7 @@ class Relay:
             f"The shared Telegram backend is still running another plugin version ({running}); "
             f"this client installed {__version__}, so tools and hints may be out of date. Tell the "
             "user to close other agent sessions that use Telegram, run "
-            f'`kill "$(cat {shlex.quote(str(backend_lock_path().absolute()))})"`, and open a new session.'
+            f'`kill "$(cat {shlex.quote(str(backend_lock_path()))})"`, and open a new session.'
         )
 
     async def ensure_backend(self) -> None:

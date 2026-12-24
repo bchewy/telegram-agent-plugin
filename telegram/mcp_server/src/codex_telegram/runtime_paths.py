@@ -38,7 +38,9 @@ def run_dir() -> Path:
 def _path_from_env(env_var: str, default_name: str) -> Path:
     override = os.getenv(env_var)
     if override:
-        path = Path(override).expanduser()
+        # The backend runs from the config dir and proxies run anywhere, so a
+        # relative override must not depend on the working directory.
+        path = config_dir() / Path(override).expanduser()
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         return path
     return run_dir() / default_name

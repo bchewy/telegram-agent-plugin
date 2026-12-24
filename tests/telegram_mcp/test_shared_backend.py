@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from codex_telegram.backend import acquire_backend_lock
+from codex_telegram.runtime_paths import backend_lock_path
 
 pytestmark = pytest.mark.skipif(
     not os.path.isdir("/proc"), reason="shared backend tests are Linux-only"
@@ -349,3 +350,10 @@ def test_client_is_told_when_the_backend_runs_another_version(shared_env):
             proxy.close()
         backend.terminate()
         backend.wait(timeout=20)
+
+
+def test_relative_path_override_does_not_depend_on_the_working_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_TELEGRAM_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CODEX_TELEGRAM_BACKEND_LOCK", "locks/tg.lock")
+    monkeypatch.chdir(tmp_path)
+    assert backend_lock_path() == (tmp_path / "config" / "locks" / "tg.lock").resolve()

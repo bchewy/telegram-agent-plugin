@@ -484,7 +484,8 @@ credentials) of whichever proxy starts it, so give every host the same
   kill "$(cat ~/.config/codex-telegram/run/backend.lock)"
   ```
 
-  If you set `CODEX_TELEGRAM_BACKEND_LOCK`, use that path instead. Otherwise,
+  If you set `CODEX_TELEGRAM_BACKEND_LOCK`, use that path instead
+  (a relative one is resolved inside the config directory). Otherwise,
   if you set `CODEX_TELEGRAM_CONFIG_DIR`, the file is `run/backend.lock` inside it.
 
 - **After updating the plugin, restart the backend once**: a backend that is
