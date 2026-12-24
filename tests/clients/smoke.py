@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -118,9 +119,11 @@ def check_grok(env: dict, cwd: Path) -> str:
     run(env, cwd, "grok", "plugin", "marketplace", "add", str(REPO))
     run(env, cwd, "grok", "plugin", "install", PLUGIN, "--trust")
     # Exits non-zero, with the reason, when the handshake fails.
-    run(env, cwd, "grok", "mcp", "doctor", SERVER)
-    listing = run(env, cwd, "grok", "mcp", "list-tools", SERVER)
-    return f"connected, {len([l for l in listing.splitlines() if l.strip()])} lines of tools"
+    report = run(env, cwd, "grok", "mcp", "doctor", SERVER)
+    tools = re.search(r"(\d+) tools?\b", report)
+    if not tools:
+        raise RuntimeError(f"no tool count in:\n{report}")
+    return f"connected, {tools.group(1)} tools"
 
 
 CHECKS = {"claude": check_claude, "codex": check_codex, "grok": check_grok}
@@ -168,7 +171,8 @@ def main() -> int:
             failed = failed or bool(wanted)
             continue
         # A short path: unix socket paths are limited to about 100 characters.
-        home = Path(tempfile.mkdtemp(prefix="smoke-", dir="/tmp"))
+        # Resolved, because on macOS /tmp is a link and Claude trusts the real path.
+        home = Path(tempfile.mkdtemp(prefix="smoke-", dir="/tmp")).resolve()
         try:
             workdir = home / "project"
             workdir.mkdir()
