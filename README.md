@@ -481,7 +481,8 @@ credentials) of whichever proxy starts it, so give every host the same
 
 - **After updating the plugin, restart the backend once**: a backend that is
   already running keeps serving the old version's tools to every client, new
-  sessions included. Use the command above, then start a new agent session.
+  sessions included. Close the agent sessions that still run the old version
+  (they would start it again), use the command above, then open a new session.
 
 - **Verify there is exactly one backend / Telegram connection**:
 
@@ -566,7 +567,7 @@ uv run --project ./telegram/mcp_server codex-telegram logout
 # run tests (run from telegram/mcp_server so the pytest config and coverage
 # settings in its pyproject.toml are picked up; this also writes
 # telegram/coverage/coverage.xml for Plugin Eval)
-cd telegram/mcp_server && uv run --extra dev pytest
+(cd telegram/mcp_server && uv run --extra dev pytest)
 
 # install the plugin in each client on your PATH (claude, codex, grok) and check
 # that its MCP server connects; needs no client login and no Telegram session

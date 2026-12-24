@@ -51,5 +51,12 @@ async def test_tools_that_can_open_a_takeout_session_are_never_read_only():
 
 
 def test_tools_that_replace_or_clear_state_are_destructive():
-    replacing = {"add_reaction", "end_takeout_session", "sync_chat_cache", "unpin_dialog", "vote_poll"}
+    replacing = {
+        "add_reaction",
+        "end_takeout_session",
+        "inspect_message_media",
+        "sync_chat_cache",
+        "unpin_dialog",
+        "vote_poll",
+    }
     assert replacing <= annotations.DESTRUCTIVE

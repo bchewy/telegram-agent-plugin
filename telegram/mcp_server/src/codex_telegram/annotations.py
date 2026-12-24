@@ -56,7 +56,6 @@ ADDITIVE = frozenset(
         # Reads only, but exposes a phone number, so clients should still ask.
         "get_user_phone",
         "init_takeout_session",
-        "inspect_message_media",
         "mark_as_read",
         "mark_dialog_read",
         "mute_dialog",
@@ -92,6 +91,8 @@ DESTRUCTIVE = frozenset(
         "demote_admin",
         "edit_message",
         "end_takeout_session",
+        # Clears earlier frames when it reuses an output directory.
+        "inspect_message_media",
         "leave_chat",
         "logout",
         "promote_admin",
