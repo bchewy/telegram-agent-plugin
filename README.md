@@ -479,6 +479,10 @@ credentials) of whichever proxy starts it, so give every host the same
   kill "$(cat ~/.config/codex-telegram/run/backend.lock)"
   ```
 
+- **After updating the plugin, restart the backend once**: a backend that is
+  already running keeps serving the old version's tools to every client, new
+  sessions included. Use the command above, then start a new agent session.
+
 - **Verify there is exactly one backend / Telegram connection**:
 
   ```bash

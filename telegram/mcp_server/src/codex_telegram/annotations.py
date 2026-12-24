@@ -45,7 +45,6 @@ ADDITIVE = frozenset(
     {
         "add_contact",
         "add_member",
-        "add_reaction",
         "archive_dialog",
         # Reads only, but takeout=True opens a takeout session on the account.
         "bulk_fetch_history",
@@ -53,7 +52,6 @@ ADDITIVE = frozenset(
         "create_group",
         "download_media",
         "download_profile_photo",
-        "end_takeout_session",
         "forward_messages",
         # Reads only, but exposes a phone number, so clients should still ask.
         "get_user_phone",
@@ -74,17 +72,16 @@ ADDITIVE = frozenset(
         "send_sticker",
         "send_video",
         "send_voice",
-        "sync_chat_cache",
         "unarchive_dialog",
         "unblock_user",
-        "unpin_dialog",
-        "vote_poll",
     }
 )
 
 # Removes, overwrites or revokes something.
 DESTRUCTIVE = frozenset(
     {
+        # Replaces any reaction already left on the message.
+        "add_reaction",
         "block_user",
         "cancel_scheduled",
         "clear_draft",
@@ -94,6 +91,7 @@ DESTRUCTIVE = frozenset(
         "delete_messages",
         "demote_admin",
         "edit_message",
+        "end_takeout_session",
         "leave_chat",
         "logout",
         "promote_admin",
@@ -105,7 +103,12 @@ DESTRUCTIVE = frozenset(
         "set_chat_title",
         "set_profile_photo",
         "set_username",
+        # full=True clears the cached chat before fetching it again.
+        "sync_chat_cache",
+        "unpin_dialog",
         "unpin_message",
+        # Replaces an earlier vote.
+        "vote_poll",
     }
 )
 
