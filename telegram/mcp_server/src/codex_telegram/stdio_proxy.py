@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -25,8 +26,9 @@ import time
 
 import httpx
 
+from . import __version__
 from .legacy_serve import kill_legacy_serves, register_proxy
-from .runtime_paths import backend_log_path, backend_socket_path, config_dir
+from .runtime_paths import backend_lock_path, backend_log_path, backend_socket_path, config_dir
 
 SHARED_BACKEND_ENV_VARS = (
     "CODEX_TELEGRAM_SHARED_BACKEND",
@@ -138,6 +140,27 @@ class Relay:
         except httpx.TransportError:
             return False
 
+    async def version_warning(self) -> str | None:
+        """Explain a backend that runs another version of the plugin, if it does.
+
+        The proxy never restarts such a backend itself: clients that still run
+        different versions would keep replacing each other's backend.
+        """
+        try:
+            resp = await self.client.get(PING_URL, timeout=PING_TIMEOUT_SECONDS)
+            # Backends before 0.2.0 have no ping route and answer 404.
+            running = resp.json()["version"] if resp.status_code == 200 else "older than 0.2.0"
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+        if running == __version__:
+            return None
+        return (
+            f"The shared Telegram backend is still running another plugin version ({running}); "
+            f"this client installed {__version__}, so tools and hints may be out of date. Tell the "
+            "user to close other agent sessions that use Telegram, run "
+            f'`kill "$(cat {shlex.quote(str(backend_lock_path()))})"`, and open a new session.'
+        )
+
     async def ensure_backend(self) -> None:
         async with self.start_lock:
             if await self._alive():
@@ -176,6 +199,15 @@ class Relay:
                 await self.ensure_backend()
         raise AssertionError("unreachable")
 
+    async def _add_version_warning(self, body) -> None:
+        result = body.get("result") if isinstance(body, dict) else None
+        if not isinstance(result, dict):
+            return
+        warning = await self.version_warning()
+        if warning:
+            _err(warning)
+            result["instructions"] = f"{warning}\n\n{result.get('instructions') or ''}".strip()
+
     async def handle(self, raw: str) -> None:
         try:
             msg = json.loads(raw)
@@ -199,6 +231,8 @@ class Relay:
                             await self.write(json.loads(payload))
                 return
             body = resp.json()
+            if isinstance(msg, dict) and msg.get("method") == "initialize":
+                await self._add_version_warning(body)
             if resp.status_code >= 400 and not (isinstance(body, dict) and "jsonrpc" in body):
                 raise RuntimeError(f"backend HTTP {resp.status_code}: {resp.text[:300]}")
             await self.write(body)

@@ -31,8 +31,6 @@ READ_ONLY = frozenset(
         "get_unread",
         "list_dialogs",
         "resolve_username",
-        # May refresh the local cache first; never changes Telegram state.
-        "search_cache",
         "search_messages_global",
         "search_messages_in_chat",
         "summarize_chat_history",
@@ -63,6 +61,8 @@ ADDITIVE = frozenset(
         "pin_message",
         "reply_message",
         "schedule_message",
+        # Reads only, but auto_sync_seconds can save new messages to the cache.
+        "search_cache",
         "send_animation",
         "send_document",
         "send_message",

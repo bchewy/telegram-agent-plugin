@@ -26,7 +26,10 @@ from pathlib import Path
 
 import uvicorn
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
+from . import __version__
 from .runtime_paths import backend_lock_path, backend_socket_path
 from .server import mcp
 
@@ -91,6 +94,12 @@ def bind_backend_socket(sock_path: Path) -> socket.socket:
     os.chmod(sock_path, 0o600)
     sock.listen(SOCKET_BACKLOG)
     return sock
+
+
+@mcp.custom_route("/__ping", methods=["GET"], include_in_schema=False)
+async def ping(_request: Request) -> JSONResponse:
+    """Tell proxies which version is serving, so they can spot a stale backend."""
+    return JSONResponse({"version": __version__})
 
 
 def build_app():

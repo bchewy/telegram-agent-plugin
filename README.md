@@ -326,6 +326,9 @@ GitHub. Use it as the custom server's command in step 3, and swap `serve` for
 uvx --from "git+https://github.com/bchewy/telegram-agent-plugin#subdirectory=telegram/mcp_server" codex-telegram serve
 ```
 
+This follows the default branch. To stay on a version you have reviewed, add its
+commit to the URL in both commands: `telegram-agent-plugin@<commit>#subdirectory=...`.
+
 Run `login` in a terminal on the machine that will run the server. If Telegram
 is unreachable from there, see the MTProxy notes under troubleshooting. The
 `inspect_message_media` tool needs the scripts from a checkout; point
@@ -483,6 +486,7 @@ credentials) of whichever proxy starts it, so give every host the same
   already running keeps serving the old version's tools to every client, new
   sessions included. Close the agent sessions that still run the old version
   (they would start it again), use the command above, then open a new session.
+  From 0.2.0 on, the plugin tells the agent when the versions do not match.
 
 - **Verify there is exactly one backend / Telegram connection**:
 
