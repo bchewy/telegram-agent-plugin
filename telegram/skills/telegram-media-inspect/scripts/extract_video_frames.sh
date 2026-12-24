@@ -60,17 +60,9 @@ calc_even_interval() {
   '
 }
 
+# find instead of a glob: a long video can yield more frames than one command line holds.
 clear_frames() {
-  local frames_dir="$1"
-  local existing_frames=()
-
-  shopt -s nullglob
-  existing_frames=("$frames_dir"/frame-*.jpg)
-  shopt -u nullglob
-
-  if [[ ${#existing_frames[@]} -gt 0 ]]; then
-    rm -f "${existing_frames[@]}"
-  fi
+  find "$1" -maxdepth 1 -name 'frame-*.jpg' -exec rm -f {} +
 }
 
 has_new_frames() {
@@ -188,7 +180,7 @@ fi
 
 clear_frames "$OUTPUT_DIR"
 if has_new_frames; then
-  mv "$WORK_DIR"/frame-*.jpg "$OUTPUT_DIR"/
+  find "$WORK_DIR" -maxdepth 1 -name 'frame-*.jpg' -exec mv {} "$OUTPUT_DIR"/ \;
 fi
 
 echo "$OUTPUT_DIR"
