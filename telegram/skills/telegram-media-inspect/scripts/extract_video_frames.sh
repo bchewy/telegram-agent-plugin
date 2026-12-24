@@ -61,8 +61,9 @@ calc_even_interval() {
 }
 
 # find instead of a glob: a long video can yield more frames than one command line holds.
+# The trailing slash makes it follow a directory given as a symlink.
 clear_frames() {
-  find "$1" -maxdepth 1 -name 'frame-*.jpg' -exec rm -f {} +
+  find "$1/" -maxdepth 1 -name 'frame-*.jpg' -exec rm -f {} +
 }
 
 has_new_frames() {

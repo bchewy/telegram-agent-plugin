@@ -34,14 +34,17 @@ def old_frame(tmp_path):
     return frame
 
 
+@pytest.mark.parametrize("through_symlink", [False, True])
 @pytest.mark.parametrize("mode", ["count", "scenes"])
-def test_new_frames_replace_old_ones(tmp_path, old_frame, mode):
+def test_new_frames_replace_old_ones(tmp_path, old_frame, mode, through_symlink):
     video = tmp_path / "clip.mp4"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=64x64:r=5", str(video)],
         check=True,
     )
-    result = _extract(video, old_frame.parent, mode)
+    link = tmp_path / "link"
+    link.symlink_to(old_frame.parent)
+    result = _extract(video, link if through_symlink else old_frame.parent, mode)
     assert result.returncode == 0, result.stderr
     names = sorted(path.name for path in old_frame.parent.iterdir())
     assert names and all(name.startswith("frame-") for name in names)
