@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from telethon import types
 
-from codex_telegram import send_jobs
+from codex_telegram import send_cli, send_jobs
 from codex_telegram.tools import media
 
 
@@ -80,6 +80,9 @@ async def test_slow_send_returns_job_and_duplicate_attaches(tmp_path, monkeypatc
         return types.InputFile(1, 1, "v.mp4", "")
 
     class FakeClient:
+        async def get_messages(self, entity, **kw):
+            return []
+
         async def send_file(self, entity, handle, **kw):
             sends.append(kw)
             return SimpleNamespace(id=42)
@@ -137,3 +140,82 @@ async def test_same_file_with_other_send_options_is_not_a_duplicate(tmp_path, mo
     assert same is first and not created
     assert start(reply_to=2, schedule=None)[1]
     assert start(reply_to=1, schedule=datetime(2027, 1, 1, tzinfo=timezone.utc))[1]
+
+
+def _sent(message_id: int, size: int):
+    return SimpleNamespace(id=message_id, out=True, document=SimpleNamespace(size=size))
+
+
+async def _run_with_failing_first_send(tmp_path, monkeypatch, *, delivered: bool, schedule=None):
+    """The first send raises; ``delivered`` says whether Telegram got it anyway."""
+    path = _file(tmp_path, 1000)
+    chat = [_sent(7, 1000)]  # an older, unrelated file of the same size
+    sends = []
+
+    async def fake_upload(p, job):
+        return types.InputFile(1, 1, "v.mp4", "")
+
+    class FakeClient:
+        async def get_messages(self, entity, *, limit, scheduled):
+            assert scheduled is bool(schedule)
+            return list(chat)
+
+        async def send_file(self, entity, handle, **kw):
+            sends.append(kw)
+            message = _sent(8 + len(chat), 1000)
+            if len(sends) == 1:
+                if delivered:
+                    chat.append(message)
+                raise ConnectionResetError("drop")
+            chat.append(message)
+            return message
+
+    async def get_client():
+        return FakeClient()
+
+    monkeypatch.setattr(send_jobs, "parallel_upload", fake_upload)
+    monkeypatch.setattr(send_jobs, "get_client", get_client)
+    monkeypatch.setattr("codex_telegram.helpers.message_to_dict", lambda m: {"id": m.id})
+    job, _ = send_jobs.start_send_job(
+        entity="ent",
+        chat_ref="user:1",
+        path=path,
+        caption=None,
+        kind="video",
+        send_kwargs={"schedule": schedule},
+    )
+    await asyncio.wait_for(job.done_event.wait(), 2)
+    assert job.status == "done", job.error
+    assert job.message_id == chat[-1].id != 7
+    return job, sends
+
+
+async def test_failed_send_is_retried_despite_an_older_similar_file(tmp_path, monkeypatch):
+    job, sends = await _run_with_failing_first_send(tmp_path, monkeypatch, delivered=False)
+    assert len(sends) == 2 and not job.recovered_existing
+
+
+@pytest.mark.parametrize("schedule", [None, datetime(2027, 1, 1, tzinfo=timezone.utc)])
+async def test_send_that_arrived_anyway_is_not_repeated(tmp_path, monkeypatch, schedule):
+    job, sends = await _run_with_failing_first_send(
+        tmp_path, monkeypatch, delivered=True, schedule=schedule
+    )
+    assert len(sends) == 1 and job.recovered_existing
+
+
+async def test_cli_resolves_a_relative_path_before_calling_the_backend(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    class FakeRelay:
+        async def ensure_backend(self):
+            pass
+
+    async def call(relay, name, arguments, req_id):
+        calls.append(arguments)
+        return {"job_id": "a", "status": "done"}
+
+    monkeypatch.setattr(send_cli, "Relay", FakeRelay)
+    monkeypatch.setattr(send_cli, "_call", call)
+    await send_cli.send_media("me", "./clip.mp4", None, "video", 1, True)
+    assert calls[0]["file_path"] == str(tmp_path.resolve() / "clip.mp4")

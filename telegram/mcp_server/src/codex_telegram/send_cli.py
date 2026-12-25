@@ -38,10 +38,11 @@ async def send_media(chat: str, file: str, caption: str | None, kind: str, wait:
     relay = Relay()
     await relay.ensure_backend()
     t0 = time.monotonic()
+    # The backend runs in its own directory, so a relative path must be resolved here.
     job = await _call(
         relay,
         "start_media_send",
-        {"chat_ref": chat, "file_path": file, "caption": caption, "kind": kind, "allow_arbitrary_path": allow_arbitrary_path},
+        {"chat_ref": chat, "file_path": str(Path(file).expanduser().resolve()), "caption": caption, "kind": kind, "allow_arbitrary_path": allow_arbitrary_path},
         1,
     )
     job_id = job["job_id"]

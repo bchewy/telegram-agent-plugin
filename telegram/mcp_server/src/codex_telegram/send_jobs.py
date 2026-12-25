@@ -290,19 +290,31 @@ async def parallel_upload(path: Path, job: SendJob):
     return types.InputFile(file_id, part_count, name, md5.hexdigest())
 
 
-async def _find_existing(entity, caption: str | None, since: float):
-    """Look for a message we may already have sent (ambiguous send failure)."""
+async def _recent_messages(entity, scheduled: bool) -> list:
+    client = await get_client()
+    # Scheduled messages live in their own list with their own ids.
+    return list(
+        await asyncio.wait_for(
+            client.get_messages(entity, limit=None if scheduled else 8, scheduled=scheduled),
+            timeout=30,
+        )
+    )
+
+
+async def _find_existing(entity, size: int, after_id: int, scheduled: bool):
+    """Look for a message we may already have sent (ambiguous send failure).
+
+    Only an outgoing file of the same size that is newer than ``after_id``, the
+    newest message before our first attempt, can be ours. The caption is no
+    evidence: Telegram stores it without its markup, and it is often empty.
+    """
     try:
-        client = await get_client()
-        msgs = await asyncio.wait_for(client.get_messages(entity, limit=8), timeout=30)
+        messages = await _recent_messages(entity, scheduled)
     except Exception:
         return None
-    for m in msgs:
-        if not getattr(m, "out", False) or not getattr(m, "media", None):
-            continue
-        if m.date and m.date.timestamp() < since - 120:
-            continue
-        if (m.message or "") == (caption or ""):
+    for m in messages:
+        document = getattr(m, "document", None)
+        if m.id > after_id and m.out and document is not None and document.size == size:
             return m
     return None
 
@@ -333,18 +345,22 @@ async def _run_job(job: SendJob, entity, path: Path, caption: str | None, send_k
                 if job.kind == "photo":
                     kwargs.pop("attributes", None)
                     kwargs.pop("mime_type", None)
-                send_started = time.time()
+                scheduled = bool(send_kwargs.get("schedule"))
+                last_id_before: int | None = None  # unknown until read; nothing sent before that
                 message = None
                 last_exc: BaseException | None = None
                 for attempt in range(1, SEND_MAX_ATTEMPTS + 1):
                     job.send_attempts = attempt
-                    if attempt > 1:
-                        found = await _find_existing(entity, caption, send_started)
+                    if last_id_before is not None:
+                        found = await _find_existing(entity, job.size, last_id_before, scheduled)
                         if found is not None:
                             message = found
                             job.recovered_existing = True
                             break
                     try:
+                        if last_id_before is None:
+                            recent = await _recent_messages(entity, scheduled)
+                            last_id_before = max((m.id for m in recent), default=0)
                         client = await get_client()
                         message = await asyncio.wait_for(
                             client.send_file(entity, handle, caption=caption, **kwargs),
@@ -360,7 +376,9 @@ async def _run_job(job: SendJob, entity, path: Path, caption: str | None, send_k
                         last_exc = exc
                         await asyncio.sleep(3 * attempt)
                 if message is None:
-                    found = await _find_existing(entity, caption, send_started)
+                    found = None
+                    if last_id_before is not None:
+                        found = await _find_existing(entity, job.size, last_id_before, scheduled)
                     if found is None:
                         raise RuntimeError(f"send failed after upload: {type(last_exc).__name__}: {last_exc}")
                     message = found
