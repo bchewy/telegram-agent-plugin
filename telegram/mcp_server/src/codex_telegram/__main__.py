@@ -55,6 +55,19 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("logout", help="Clear the stored Telegram session.")
 
     subparsers.add_parser("storage", help="Describe the current credential storage backend.")
+
+    sm = subparsers.add_parser(
+        "send-media",
+        help="Send a file via the running shared backend as a background job and wait for it.",
+    )
+    sm.add_argument("--chat", required=True, help='chat ref, e.g. "me"')
+    sm.add_argument("--file", required=True)
+    sm.add_argument("--caption", default=None)
+    sm.add_argument("--caption-file", default=None)
+    sm.add_argument("--kind", default="video", choices=["video", "document", "voice"])
+    sm.add_argument("--wait", type=float, default=1800.0, help="seconds to wait (job keeps running after)")
+    sm.add_argument("--allow-arbitrary-path", action="store_true")
+    sm.add_argument("--full", action="store_true", help="include the full message payload")
     return parser
 
 
@@ -112,6 +125,11 @@ def main() -> None:
         removed = clear_session(prompt_if_missing=True)
         print(json.dumps({"logged_out": removed}))
         return
+
+    if args.command == "send-media":
+        from .send_cli import run_send_media
+
+        sys.exit(run_send_media(args))
 
     if args.command == "storage":
         print(json.dumps(describe_storage(), indent=2))

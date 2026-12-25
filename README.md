@@ -643,6 +643,11 @@ Do not pass the master key as a CLI flag. It ends up in shell history and `ps`.
 | `TELEGRAM_MTPROXY_HOST`            | Optional: MTProxy hostname for networks that block direct MTProto. All three `TELEGRAM_MTPROXY_*` vars must be set together.                   |
 | `TELEGRAM_MTPROXY_PORT`            | Optional: MTProxy port. All three `TELEGRAM_MTPROXY_*` vars must be set together.                                                              |
 | `TELEGRAM_MTPROXY_SECRET`          | Optional: MTProxy secret. Treat it like a credential — env only, never commit it. All three `TELEGRAM_MTPROXY_*` vars must be set together.    |
+| `CODEX_TELEGRAM_SYNC_SEND_WAIT`    | Optional: seconds `send_video`, `send_document` and `send_voice` wait before returning a `job_id` for an unfinished upload (default `40`).    |
+| `CODEX_TELEGRAM_UPLOAD_WORKERS`    | Optional: how many parts of a background upload are sent at once (default `4`).                                                               |
+| `CODEX_TELEGRAM_UPLOAD_PART_KB`    | Optional: size of each part of a background upload, in KB (default `512`).                                                                    |
+| `CODEX_TELEGRAM_MAX_TIME_OFFSET`   | Optional: largest clock correction, in seconds, accepted from Telegram (default `20`). Raise it if this machine's clock is wrong.             |
+| `CODEX_TELEGRAM_FAST_CTR`          | Optional: set to `0` to go back to Telethon's own, slower MTProxy encryption code.                                                            |
 | `XDG_CACHE_HOME`                   | Optional (standard XDG var): changes where the local message cache lives (default `~/.cache/codex-telegram/cache.db`).                        |
 
 
@@ -679,6 +684,22 @@ Run the login command from Step 2.
 
 You have not completed the login wizard yet, or you logged in under a different environment/user.
 
+### Large uploads time out
+
+`send_video`, `send_document` and `send_voice` upload in the background. If the
+upload takes longer than about 40 seconds they return a `job_id` and the current
+status instead of the message. Check it with `get_send_job` and do not send the file
+again: the job keeps running, and repeating the same call attaches to it.
+`start_media_send` returns the `job_id` at once, `list_send_jobs` lists recent
+jobs, and `probe_upload_speed` measures the upload speed without sending
+anything. Restarting the backend stops running jobs and forgets finished ones.
+
+From a terminal, this sends a file through the running backend and waits for it:
+
+```bash
+uv run --project ./telegram/mcp_server codex-telegram send-media --chat me --file ./clip.mp4 --allow-arbitrary-path
+```
+
 ### Connections fail or hang on restricted networks
 
 Direct Telegram MTProto (raw TCP to Telegram's data centers) is blocked in
@@ -686,8 +707,14 @@ some hosted agent environments and corporate networks. If `login` or the MCP
 server cannot connect, route through an MTProxy by setting
 `TELEGRAM_MTPROXY_HOST`, `TELEGRAM_MTPROXY_PORT`, and
 `TELEGRAM_MTPROXY_SECRET` together in the environment of both the login
-command and the MCP server. Keep the secret out of committed files. For other
-proxy types (SOCKS5, HTTP), see the
+command and the MCP server. Keep the secret out of committed files.
+
+If you set `CODEX_TELEGRAM_CONFIG_DIR`, you can put the three values in
+`mtproxy.env` in that directory instead, one `NAME=value` per line. The file wins
+over the environment, so you can change the proxy without restarting your
+clients: edit the file, then
+[restart the backend](#troubleshooting-the-shared-backend). Give the file
+owner-only permissions (`chmod 600`). For other proxy types (SOCKS5, HTTP), see the
 [Telethon proxy docs](https://docs.telethon.dev/en/stable/basic/signing-in.html#signing-in-behind-a-proxy).
 
 ### `AUTH_KEY_DUPLICATED` or timeouts when several agents are connected

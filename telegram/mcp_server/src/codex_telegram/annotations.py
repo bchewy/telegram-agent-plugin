@@ -27,9 +27,11 @@ READ_ONLY = frozenset(
         "get_message_by_id",
         "get_message_context",
         "get_pinned_messages",
+        "get_send_job",
         "get_session_info",
         "get_unread",
         "list_dialogs",
+        "list_send_jobs",
         "resolve_username",
         "search_messages_global",
         "search_messages_in_chat",
@@ -59,6 +61,8 @@ ADDITIVE = frozenset(
         "mute_dialog",
         "pin_dialog",
         "pin_message",
+        # Sends nothing, but uploads throwaway data to Telegram.
+        "probe_upload_speed",
         "reply_message",
         "schedule_message",
         # Reads only, but auto_sync_seconds can save new messages to the cache.
@@ -71,6 +75,7 @@ ADDITIVE = frozenset(
         "send_sticker",
         "send_video",
         "send_voice",
+        "start_media_send",
         "unarchive_dialog",
         "unblock_user",
     }

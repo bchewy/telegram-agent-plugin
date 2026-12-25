@@ -18,6 +18,51 @@ from ..helpers import (
     resolve_upload_path,
 )
 from ..safety import require_destructive
+from .. import send_jobs
+
+# How long a synchronous send_* tool waits for its background job before
+# returning {"status": "in_progress", "job_id": ...}. Must stay well under the
+# MCP host's request timeout (~60s) so callers never see -32001 for a send that
+# is in fact still going (that is how silent duplicate sends happened).
+SYNC_SEND_WAIT_SECONDS = float(os.getenv("CODEX_TELEGRAM_SYNC_SEND_WAIT", "40"))
+
+
+async def _send_via_job(
+    *,
+    tool_name: str,
+    chat_ref: str,
+    file_path: str,
+    caption: str | None,
+    kind: str,
+    allow_arbitrary_path: bool,
+    send_kwargs: dict,
+    wait_seconds: float,
+) -> dict:
+    client = await get_client()
+    entity = await resolve_entity(client, chat_ref)
+    upload_path, warning = resolve_upload_path(file_path, allow_arbitrary_path=allow_arbitrary_path)
+    job, created = send_jobs.start_send_job(
+        entity=entity,
+        chat_ref=peer_ref(entity),
+        path=upload_path,
+        caption=caption,
+        kind=kind,
+        send_kwargs=send_kwargs,
+    )
+    finished = await send_jobs.wait_for_job(job, wait_seconds) if wait_seconds > 0 else job.done_event.is_set()
+    if finished and job.status == "done" and job.message is not None:
+        payload = dict(job.message)
+        payload["job_id"] = job.job_id
+        if not created:
+            payload["deduplicated"] = True
+    elif finished and job.status == "failed":
+        raise RuntimeError(f"{tool_name}: {job.error} [job_id={job.job_id}]")
+    else:
+        payload = job.public()
+        payload["deduplicated"] = not created
+    if warning:
+        payload["upload_warning"] = warning
+    return payload
 
 
 async def _resolve_message(client, chat_ref: str, message_id: int):
@@ -195,31 +240,23 @@ def register(mcp) -> None:
         silent: bool = False,
         allow_arbitrary_path: bool = False,
     ) -> dict:
-        """Send a document/file."""
-        client = await get_client()
-        entity = await resolve_entity(client, chat_ref)
-        upload_path, warning = resolve_upload_path(
-            file_path,
+        """Send a document/file. Uploads run as a backend job; if not finished within
+        ~40s this returns status=in_progress with a job_id: poll get_send_job, never resend."""
+        return await _send_via_job(
+            tool_name="send_document",
+            chat_ref=chat_ref,
+            file_path=file_path,
+            caption=caption,
+            kind="document",
             allow_arbitrary_path=allow_arbitrary_path,
-        )
-        message = await upload_with_retry(
-            lambda c: c.send_file(
-                entity,
-                upload_path,
-                caption=caption,
+            send_kwargs=dict(
                 reply_to=reply_to,
-                force_document=force_document,
                 silent=silent,
                 schedule=parse_datetime(schedule_at),
+                force_document=force_document,
             ),
-            file_path=upload_path,
-            tool_name="send_document",
-            client=client,
+            wait_seconds=SYNC_SEND_WAIT_SECONDS,
         )
-        payload = message_to_dict(message)
-        if warning:
-            payload["upload_warning"] = warning
-        return payload
 
     @mcp.tool()
     @with_flood_wait
@@ -232,31 +269,22 @@ def register(mcp) -> None:
         silent: bool = False,
         allow_arbitrary_path: bool = False,
     ) -> dict:
-        """Send a voice note."""
-        client = await get_client()
-        entity = await resolve_entity(client, chat_ref)
-        upload_path, warning = resolve_upload_path(
-            file_path,
+        """Send a voice note (backend job; may return status=in_progress + job_id)."""
+        return await _send_via_job(
+            tool_name="send_voice",
+            chat_ref=chat_ref,
+            file_path=file_path,
+            caption=caption,
+            kind="voice",
             allow_arbitrary_path=allow_arbitrary_path,
-        )
-        message = await upload_with_retry(
-            lambda c: c.send_file(
-                entity,
-                upload_path,
-                caption=caption,
+            send_kwargs=dict(
                 reply_to=reply_to,
-                voice_note=True,
                 silent=silent,
                 schedule=parse_datetime(schedule_at),
+                voice_note=True,
             ),
-            file_path=upload_path,
-            tool_name="send_voice",
-            client=client,
+            wait_seconds=SYNC_SEND_WAIT_SECONDS,
         )
-        payload = message_to_dict(message)
-        if warning:
-            payload["upload_warning"] = warning
-        return payload
 
     @mcp.tool()
     @with_flood_wait
@@ -270,31 +298,23 @@ def register(mcp) -> None:
         silent: bool = False,
         allow_arbitrary_path: bool = False,
     ) -> dict:
-        """Send a video."""
-        client = await get_client()
-        entity = await resolve_entity(client, chat_ref)
-        upload_path, warning = resolve_upload_path(
-            file_path,
+        """Send a video. Uploads run as a backend job; if not finished within ~40s this
+        returns status=in_progress with a job_id: poll get_send_job, never resend."""
+        return await _send_via_job(
+            tool_name="send_video",
+            chat_ref=chat_ref,
+            file_path=file_path,
+            caption=caption,
+            kind="video",
             allow_arbitrary_path=allow_arbitrary_path,
-        )
-        message = await upload_with_retry(
-            lambda c: c.send_file(
-                entity,
-                upload_path,
-                caption=caption,
+            send_kwargs=dict(
                 reply_to=reply_to,
-                supports_streaming=supports_streaming,
                 silent=silent,
                 schedule=parse_datetime(schedule_at),
+                supports_streaming=supports_streaming,
             ),
-            file_path=upload_path,
-            tool_name="send_video",
-            client=client,
+            wait_seconds=SYNC_SEND_WAIT_SECONDS,
         )
-        payload = message_to_dict(message)
-        if warning:
-            payload["upload_warning"] = warning
-        return payload
 
     @mcp.tool()
     @with_flood_wait
@@ -405,6 +425,63 @@ def register(mcp) -> None:
         payload["message_id"] = message_id
         payload["downloaded_to"] = str(file_path)
         return payload
+
+    @mcp.tool()
+    @with_flood_wait
+    async def start_media_send(
+        chat_ref: str,
+        file_path: str,
+        caption: str | None = None,
+        kind: str = "video",
+        supports_streaming: bool = True,
+        reply_to: int | None = None,
+        silent: bool = False,
+        allow_arbitrary_path: bool = False,
+    ) -> dict:
+        """Start a media send in the background and return a job_id immediately.
+
+        kind: video | document | voice. Use for any file over a few MB: poll
+        get_send_job(job_id) until status is done (message_id set) or failed.
+        Repeating the same call attaches to the existing job instead of
+        sending twice.
+        """
+        if kind not in {"video", "document", "voice"}:
+            raise ValueError("kind must be video, document, or voice")
+        send_kwargs: dict = dict(reply_to=reply_to, silent=silent)
+        if kind == "video":
+            send_kwargs["supports_streaming"] = supports_streaming
+        elif kind == "document":
+            send_kwargs["force_document"] = True
+        else:
+            send_kwargs["voice_note"] = True
+        return await _send_via_job(
+            tool_name="start_media_send",
+            chat_ref=chat_ref,
+            file_path=file_path,
+            caption=caption,
+            kind=kind,
+            allow_arbitrary_path=allow_arbitrary_path,
+            send_kwargs=send_kwargs,
+            wait_seconds=0,
+        )
+
+    @mcp.tool()
+    async def get_send_job(job_id: str) -> dict:
+        """Status of a background media send (queued/uploading/sending/done/failed)."""
+        job = send_jobs.get_job(job_id)
+        if job is None:
+            raise RuntimeError(f"unknown job_id {job_id} (backend restarted? check the chat before resending)")
+        return job.public()
+
+    @mcp.tool()
+    async def probe_upload_speed(total_kb: int = 1024, part_kb: int = 128, workers: int = 1) -> dict:
+        """Measure upload throughput through the current proxy (throwaway parts, nothing is sent)."""
+        return await send_jobs.probe_upload_speed(total_kb * 1024, part_kb, workers)
+
+    @mcp.tool()
+    async def list_send_jobs(limit: int = 10) -> dict:
+        """Recent background media sends in this backend, newest first."""
+        return {"jobs": send_jobs.list_jobs(limit)}
 
     @mcp.tool()
     @with_flood_wait
