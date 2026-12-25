@@ -172,10 +172,13 @@ async def upload_with_retry(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        if client is None:
-            client = await get_client()
         attempts_used = attempt
         try:
+            if client is None:
+                # Shielded: a connect cancelled halfway could leave a second live
+                # client on this session.
+                client = await asyncio.wait_for(asyncio.shield(get_client()), timeout=remaining)
+                remaining = deadline - time.monotonic()
             return await asyncio.wait_for(
                 do_upload(client),
                 timeout=min(per_attempt, remaining),
@@ -257,6 +260,9 @@ def _build_client(session_string: str, api_id: int, api_hash: str) -> TelegramCl
         device_model="Codex Telegram Plugin",
         system_version="Codex",
         app_version=__version__,
+        # Otherwise a request that keeps failing ends in a ValueError without the
+        # reason. send_jobs needs to see RandomIdDuplicateError.
+        raise_last_call_error=True,
         lang_code="en",
         system_lang_code="en",
         **mtproxy_client_kwargs(),

@@ -174,6 +174,23 @@ async def test_total_budget_returns_error_before_host_timeout(upload_file, retry
     assert isinstance(excinfo.value.__cause__, TimeoutError)
 
 
+async def test_total_budget_covers_getting_a_client(upload_file, retry_env, monkeypatch):
+    monkeypatch.setattr(client_mod, "UPLOAD_TOTAL_BUDGET_SECONDS", 0.05)
+
+    async def stuck_get_client():
+        await asyncio.Future()
+
+    monkeypatch.setattr(client_mod, "get_client", stuck_get_client)
+
+    async def do_upload(client):
+        raise AssertionError("no client, so nothing to upload with")
+
+    with pytest.raises(TelegramUploadError):
+        await asyncio.wait_for(
+            upload_with_retry(do_upload, file_path=upload_file, tool_name="send_photo"), 2
+        )
+
+
 class _FakeMCP:
     def __init__(self):
         self.tools: dict[str, object] = {}

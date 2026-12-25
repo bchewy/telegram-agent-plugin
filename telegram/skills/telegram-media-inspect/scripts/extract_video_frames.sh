@@ -61,9 +61,10 @@ calc_even_interval() {
 }
 
 # find instead of a glob: a long video can yield more frames than one command line holds.
-# The trailing slash makes it follow a directory given as a symlink.
+# The trailing slash makes it follow a directory given as a symlink,
+# and -mindepth keeps the directory itself out when it is named like a frame.
 clear_frames() {
-  find "$1/" -maxdepth 1 -name 'frame-*.jpg' -exec rm -f {} +
+  find "$1/" -mindepth 1 -maxdepth 1 -name 'frame-*.jpg' -exec rm -f {} +
 }
 
 has_new_frames() {
@@ -181,7 +182,10 @@ fi
 
 clear_frames "$OUTPUT_DIR"
 if has_new_frames; then
-  find "$WORK_DIR" -maxdepth 1 -name 'frame-*.jpg' -exec mv {} "$OUTPUT_DIR"/ \;
+  # The directory goes through the environment because find would replace a {} in it.
+  # With "+", unlike ";", a failed move makes find fail too.
+  DEST="$OUTPUT_DIR" find "$WORK_DIR" -mindepth 1 -maxdepth 1 -name 'frame-*.jpg' \
+    -exec sh -c 'mv -- "$@" "$DEST/"' sh {} +
 fi
 
 echo "$OUTPUT_DIR"

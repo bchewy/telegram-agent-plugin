@@ -214,3 +214,15 @@ class TestClaudeAndGrok:
         (entry,) = marketplace["plugins"]
         assert entry["name"] == portable_manifest["name"]
         assert (repo_root / entry["source"]).resolve() == PLUGIN_ROOT
+
+
+def test_codex_forwards_every_setting(codex_mcp: dict) -> None:
+    """Codex starts servers with a clean environment, so an unlisted setting is ignored."""
+    source = Path(__file__).resolve().parents[2] / "telegram/mcp_server/src/codex_telegram"
+    used = {
+        name
+        for path in source.rglob("*.py")
+        for name in re.findall(r"""["'](CODEX_TELEGRAM_[A-Z_]+)["']""", path.read_text())
+    }
+    assert used
+    assert used <= set(codex_mcp["mcpServers"]["telegram_personal"]["env_vars"])

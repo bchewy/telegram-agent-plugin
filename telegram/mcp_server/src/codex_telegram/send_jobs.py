@@ -19,8 +19,10 @@ Here a send is a job owned by the backend process:
 * the job keeps running regardless of what the MCP caller does; callers get a
   ``job_id`` and poll ``get_send_job``. Identical requests (same chat, file,
   size/mtime, caption, send options) attach to the existing job instead of sending twice;
-* after the final SendMedia call fails ambiguously we look for the message in
-  the chat before retrying, so a timeout never turns into a blind resend.
+* every SendMedia call of a job carries the same ``random_id``. If an attempt
+  that looked failed did arrive, Telegram refuses the next one as a duplicate,
+  so a timeout never turns into a second message. Starting a failed send again
+  keeps the id.
 
 Still exactly one Telegram client: everything goes through ``get_client()``.
 """
@@ -80,13 +82,17 @@ class SendJob:
     message: dict | None = None
     error: str | None = None
     recovered_existing: bool = False
+    # Tells Telegram which sends are the same one.
+    random_id: int = field(default_factory=tl_helpers.generate_random_long)
+    # Newest message in the chat before the first attempt; None until read.
+    last_id_before: int | None = None
     done_event: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
     def public(self) -> dict:
         data = {
             f.name: getattr(self, f.name)
             for f in fields(self)
-            if f.name not in {"done_event", "key"}
+            if f.name not in {"done_event", "key", "random_id", "last_id_before"}
         }
         now = time.time()
         start = self.started_at or now
@@ -97,6 +103,8 @@ class SendJob:
             dur = max(up_end - start, 0.001)
             data["upload_kbps"] = round(self.bytes_uploaded / 1024 / dur, 1)
         data["progress_pct"] = round(100 * self.bytes_uploaded / self.size, 1) if self.size else None
+        if self.status == "done" and self.message_id is None:
+            data["note"] = "delivered, but its message id could not be determined"
         if self.status in ACTIVE_STATES:
             data["note"] = "still running in the backend; poll get_send_job. Do NOT resend."
         return data
@@ -133,8 +141,10 @@ def _job_key(
     st = path.stat()
     # Includes reply_to, schedule and the like: the same file sent as a reply to
     # another message or for another time is a different send, not a duplicate.
+    # Unset options are left out, because not every tool passes them.
+    options = {name: value for name, value in send_kwargs.items() if value}
     raw = json.dumps(
-        [chat_ref, str(path), st.st_size, st.st_mtime_ns, caption or "", kind, send_kwargs],
+        [chat_ref, str(path), st.st_size, st.st_mtime_ns, caption or "", kind, options],
         sort_keys=True,
         default=str,
     )
@@ -161,11 +171,9 @@ def start_send_job(
 ) -> tuple[SendJob, bool]:
     """Start (or attach to) a background send. Returns (job, created)."""
     key = _job_key(chat_ref, path, caption, kind, send_kwargs)
-    existing_id = _by_key.get(key)
-    if existing_id and existing_id in _jobs:
-        existing = _jobs[existing_id]
-        if existing.status != "failed":
-            return existing, False
+    existing = _jobs.get(_by_key.get(key, ""))
+    if existing and existing.status != "failed":
+        return existing, False
     job = SendJob(
         job_id=uuid.uuid4().hex[:12],
         key=key,
@@ -175,6 +183,10 @@ def start_send_job(
         size=path.stat().st_size,
         caption_sha256=hashlib.sha256(caption.encode()).hexdigest() if caption else None,
     )
+    if existing:
+        # The failed send may have arrived after all.
+        job.random_id = existing.random_id
+        job.last_id_before = existing.last_id_before
     _jobs[job.job_id] = job
     _by_key[key] = job.job_id
     if len(_jobs) > MAX_JOBS_KEPT:
@@ -303,22 +315,56 @@ async def _recent_messages(entity, scheduled: bool) -> list:
     )
 
 
-async def _find_existing(entity, size: int, after_id: int, scheduled: bool):
-    """Look for a message we may already have sent (ambiguous send failure).
+async def _find_delivered(entity, size: int, after_id: int, scheduled: bool):
+    """Find the message of a send that Telegram says it already has.
 
-    Only an outgoing file of the same size that is newer than ``after_id``, the
-    newest message before our first attempt, can be ours. The caption is no
-    evidence: Telegram stores it without its markup, and it is often empty.
+    Returns None unless exactly one message fits: another device may have sent a
+    file of the same size, and then we cannot tell which one is ours.
     """
     try:
         messages = await _recent_messages(entity, scheduled)
     except Exception:
         return None
-    for m in messages:
-        document = getattr(m, "document", None)
-        if m.id > after_id and m.out and document is not None and document.size == size:
-            return m
-    return None
+    matches = [
+        m
+        for m in messages
+        if m.id > after_id and m.out and getattr(getattr(m, "document", None), "size", None) == size
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+async def _send_uploaded(
+    client,
+    entity,
+    handle,
+    *,
+    random_id: int,
+    caption: str | None,
+    reply_to: int | None = None,
+    silent: bool | None = None,
+    schedule=None,
+    **media_kwargs,
+):
+    """Telethon's ``send_file`` for an uploaded file, with our own ``random_id``.
+
+    ``send_file`` picks a new id on every call, so Telegram could not recognise a
+    repeat. A test checks that both build the same request.
+    """
+    entity = await client.get_input_entity(entity)
+    text, text_entities = await client._parse_message_text(caption or "", ())
+    _, uploaded, _ = await client._file_to_media(handle, **media_kwargs)
+    request = functions.messages.SendMediaRequest(
+        entity,
+        uploaded,
+        reply_to=None if reply_to is None else types.InputReplyToMessage(reply_to),
+        message=text,
+        entities=text_entities,
+        silent=silent,
+        schedule_date=schedule,
+        clear_draft=False,
+        random_id=random_id,
+    )
+    return client._get_response_message(request, await client(request), entity)
 
 
 async def _run_job(job: SendJob, entity, path: Path, caption: str | None, send_kwargs: dict) -> None:
@@ -348,26 +394,27 @@ async def _run_job(job: SendJob, entity, path: Path, caption: str | None, send_k
                     kwargs.pop("attributes", None)
                     kwargs.pop("mime_type", None)
                 scheduled = bool(send_kwargs.get("schedule"))
-                last_id_before: int | None = None  # unknown until read; nothing sent before that
                 message = None
+                delivered = False
                 last_exc: BaseException | None = None
                 for attempt in range(1, SEND_MAX_ATTEMPTS + 1):
                     job.send_attempts = attempt
-                    if last_id_before is not None:
-                        found = await _find_existing(entity, job.size, last_id_before, scheduled)
-                        if found is not None:
-                            message = found
-                            job.recovered_existing = True
-                            break
                     try:
-                        if last_id_before is None:
+                        if job.last_id_before is None:
                             recent = await _recent_messages(entity, scheduled)
-                            last_id_before = max((m.id for m in recent), default=0)
+                            job.last_id_before = max((m.id for m in recent), default=0)
                         client = await get_client()
                         message = await asyncio.wait_for(
-                            client.send_file(entity, handle, caption=caption, **kwargs),
+                            _send_uploaded(
+                                client, entity, handle, random_id=job.random_id, caption=caption, **kwargs
+                            ),
                             timeout=SEND_TIMEOUT_SECONDS,
                         )
+                        delivered = True
+                        break
+                    except errors.RandomIdDuplicateError:
+                        message = await _find_delivered(entity, job.size, job.last_id_before, scheduled)
+                        delivered = job.recovered_existing = True
                         break
                     except errors.FloodWaitError as exc:
                         if exc.seconds > MAX_FLOOD_SLEEP_SECONDS:
@@ -377,16 +424,14 @@ async def _run_job(job: SendJob, entity, path: Path, caption: str | None, send_k
                     except (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError) as exc:
                         last_exc = exc
                         await asyncio.sleep(3 * attempt)
-                if message is None:
-                    found = None
-                    if last_id_before is not None:
-                        found = await _find_existing(entity, job.size, last_id_before, scheduled)
-                    if found is None:
-                        raise RuntimeError(f"send failed after upload: {type(last_exc).__name__}: {last_exc}")
-                    message = found
-                    job.recovered_existing = True
-                job.message = message_to_dict(message)
-                job.message_id = message.id
+                if not delivered:
+                    raise RuntimeError(
+                        f"send not confirmed after upload: {type(last_exc).__name__}: {last_exc}. It may "
+                        "have arrived; repeating the same call while this backend runs does not send it twice."
+                    )
+                if message is not None:
+                    job.message = message_to_dict(message)
+                    job.message_id = message.id
                 job.status = "done"
     except BaseException as exc:  # noqa: BLE001 - recorded on the job
         job.status = "failed"

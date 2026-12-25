@@ -51,6 +51,18 @@ def test_new_frames_replace_old_ones(tmp_path, old_frame, mode, through_symlink)
     assert old_frame.name not in names
 
 
+@pytest.mark.parametrize("name", ["frame-001.jpg", "a{}b"])
+def test_unusual_output_directory_names(tmp_path, name):
+    video = tmp_path / "clip.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=64x64:r=5", str(video)],
+        check=True,
+    )
+    result = _extract(video, tmp_path / name, "count")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / name / "frame-001.jpg").is_file()
+
+
 def test_a_failed_extraction_keeps_the_old_frames(tmp_path, old_frame):
     video = tmp_path / "broken.mp4"
     video.write_text("not a video")

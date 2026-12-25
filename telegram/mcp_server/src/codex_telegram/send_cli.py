@@ -48,19 +48,20 @@ async def send_media(chat: str, file: str, caption: str | None, kind: str, wait:
     job_id = job["job_id"]
     print(f"job {job_id} started (deduplicated={job.get('deduplicated')})", file=sys.stderr, flush=True)
     n = 2
-    while job.get("status") not in {"done", "failed"}:
-        if time.monotonic() - t0 > wait:
-            job["cli_note"] = f"stopped waiting after {wait:.0f}s; job still runs in the backend"
-            return job
-        await asyncio.sleep(3)
-        job = await _call(relay, "get_send_job", {"job_id": job_id}, n)
-        n += 1
-        print(
-            f"  {job['status']} {job.get('progress_pct')}% parts {job.get('parts_done')}/{job.get('parts_total')} "
-            f"retries={job.get('part_retries')} {job.get('upload_kbps')}KB/s t={job.get('elapsed_seconds')}s",
-            file=sys.stderr,
-            flush=True,
-        )
+    try:
+        async with asyncio.timeout(wait - (time.monotonic() - t0)):
+            while job.get("status") not in {"done", "failed"}:
+                await asyncio.sleep(min(3, wait / 2))
+                job = await _call(relay, "get_send_job", {"job_id": job_id}, n)
+                n += 1
+                print(
+                    f"  {job['status']} {job.get('progress_pct')}% parts {job.get('parts_done')}/{job.get('parts_total')} "
+                    f"retries={job.get('part_retries')} {job.get('upload_kbps')}KB/s t={job.get('elapsed_seconds')}s",
+                    file=sys.stderr,
+                    flush=True,
+                )
+    except TimeoutError:
+        job["cli_note"] = f"stopped waiting after {wait:g}s; job still runs in the backend"
     return job
 
 

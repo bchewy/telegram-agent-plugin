@@ -50,7 +50,8 @@ async def _send_via_job(
         send_kwargs=send_kwargs,
     )
     finished = await send_jobs.wait_for_job(job, wait_seconds) if wait_seconds > 0 else job.done_event.is_set()
-    if finished and job.status == "done" and job.message is not None:
+    # start_media_send does not wait: its callers always get the job status.
+    if wait_seconds > 0 and finished and job.status == "done" and job.message is not None:
         payload = dict(job.message)
         payload["job_id"] = job.job_id
         if not created:
