@@ -90,3 +90,10 @@ def test_build_client_applies_mtproxy(
 
     assert captured["connection"] is tg_connection.ConnectionTcpMTProxyRandomizedIntermediate
     assert captured["proxy"] == ("proxy.example.com", 443, SECRET)
+
+
+def test_unreadable_settings_file_is_an_error(tmp_path, monkeypatch):
+    (tmp_path / "mtproxy.env").mkdir()  # exists, but cannot be read as a file
+    monkeypatch.setenv("CODEX_TELEGRAM_CONFIG_DIR", str(tmp_path))
+    with pytest.raises(ValueError, match="cannot read the MTProxy settings"):
+        mtproxy_client_kwargs()

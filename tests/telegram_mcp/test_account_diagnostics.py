@@ -69,10 +69,16 @@ def test_telegram_diagnostics_can_report_auth_error(monkeypatch, tmp_path):
 
 
 def test_logout_reports_local_clear_failure_instead_of_raising(monkeypatch):
-    calls = {"logged_out": False, "disconnected": False}
+    calls = {"logged_out": False, "disconnected": False, "sends_cancelled": False}
+
+    async def fake_cancel_all():
+        calls["sends_cancelled"] = True
+
+    monkeypatch.setattr(account.send_jobs, "cancel_all", fake_cancel_all)
 
     class _Client:
         async def log_out(self):
+            assert calls["sends_cancelled"]
             calls["logged_out"] = True
 
     async def fake_get_client():
@@ -93,7 +99,7 @@ def test_logout_reports_local_clear_failure_instead_of_raising(monkeypatch):
 
     # The server-side session is already invalidated by this point, so the
     # tool must report the partial failure rather than raise.
-    assert calls == {"logged_out": True, "disconnected": True}
+    assert calls == {"logged_out": True, "disconnected": True, "sends_cancelled": True}
     assert result["logged_out"] is True
     assert result["cleared_local_session"] is False
     assert "disk said no" in result["clear_error"]

@@ -689,7 +689,8 @@ You have not completed the login wizard yet, or you logged in under a different 
 `send_video`, `send_document` and `send_voice` upload in the background. If the
 upload takes longer than about 40 seconds they return a `job_id` and the current
 status instead of the message. Check it with `get_send_job` and do not send the file
-again: the job keeps running, and repeating the same call attaches to it.
+again: the job keeps running, and repeating the same call attaches to it. That
+also holds for an hour after the send, so a retry cannot send the file twice.
 `start_media_send` returns the `job_id` at once, `list_send_jobs` lists recent
 jobs, and `probe_upload_speed` measures the upload speed without sending
 anything. Restarting the backend stops running jobs and forgets finished ones.

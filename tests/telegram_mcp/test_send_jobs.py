@@ -85,8 +85,7 @@ async def test_slow_send_returns_job_and_duplicate_attaches(tmp_path, monkeypatc
         return types.InputFile(1, 1, "v.mp4", "")
 
     class FakeClient:
-        async def get_messages(self, entity, **kw):
-            return []
+        pass
 
     async def send_uploaded(client, entity, handle, **kw):
         sends.append(kw)
@@ -156,20 +155,15 @@ async def test_same_file_with_other_send_options_is_not_a_duplicate(tmp_path, mo
     assert start(reply_to=1, schedule=datetime(2027, 1, 1, tzinfo=timezone.utc))[1]
 
 
-def _sent(message_id: int, size: int):
-    return SimpleNamespace(id=message_id, out=True, document=SimpleNamespace(size=size))
-
-
 class _FakeTelegram:
     """Refuses a ``random_id`` it already has, as Telegram does."""
 
     def __init__(self, monkeypatch, *, lost: int = 0, unanswered: int = 0):
-        self.chat = [_sent(7, 1000)]  # an older, unrelated file of the same size
+        self.chat = [SimpleNamespace(id=7)]
         self.random_ids = []
         self.accepted = set()
         self.lost = lost  # sends that never arrive
         self.unanswered = unanswered  # sends that arrive although the caller sees an error
-        self.arrives_meanwhile = []  # sent from another device during our first attempt
 
         async def get_client():
             return self
@@ -182,20 +176,15 @@ class _FakeTelegram:
         monkeypatch.setattr(send_jobs, "_send_uploaded", self.send)
         monkeypatch.setattr("codex_telegram.helpers.message_to_dict", lambda m: {"id": m.id})
 
-    async def get_messages(self, entity, *, limit, scheduled):
-        return list(self.chat)
-
     async def send(self, client, entity, handle, *, random_id, **kw):
         self.random_ids.append(random_id)
-        self.chat += self.arrives_meanwhile
-        self.arrives_meanwhile = []
         if random_id in self.accepted:
             raise errors.RandomIdDuplicateError(None)
         if self.lost:
             self.lost -= 1
             raise ConnectionResetError("drop")
         self.accepted.add(random_id)
-        message = _sent(self.chat[-1].id + 1, 1000)
+        message = SimpleNamespace(id=self.chat[-1].id + 1)
         self.chat.append(message)
         if self.unanswered:
             self.unanswered -= 1
@@ -219,11 +208,10 @@ async def _send(tmp_path, schedule=None):
     return job
 
 
-async def test_lost_send_is_retried_despite_similar_files(tmp_path, monkeypatch):
+async def test_lost_send_is_retried(tmp_path, monkeypatch):
     telegram = _FakeTelegram(monkeypatch, lost=1)
-    telegram.arrives_meanwhile = [_sent(8, 1000)]
     job = await _send(tmp_path)
-    assert job.status == "done" and job.message_id == 9
+    assert job.status == "done" and job.message_id == 8
     assert len(telegram.random_ids) == 2 and len(set(telegram.random_ids)) == 1
     assert not job.recovered_existing
 
@@ -232,16 +220,9 @@ async def test_lost_send_is_retried_despite_similar_files(tmp_path, monkeypatch)
 async def test_send_that_arrived_anyway_is_not_repeated(tmp_path, monkeypatch, schedule):
     telegram = _FakeTelegram(monkeypatch, unanswered=1)
     job = await _send(tmp_path, schedule)
-    assert job.status == "done" and job.message_id == 8 and job.recovered_existing
+    assert job.status == "done" and job.recovered_existing
+    assert job.message_id is None and "look in the chat" in job.public()["note"]
     assert [m.id for m in telegram.chat] == [7, 8]
-
-
-async def test_no_message_id_when_two_files_could_be_the_delivered_one(tmp_path, monkeypatch):
-    telegram = _FakeTelegram(monkeypatch, unanswered=1)
-    telegram.arrives_meanwhile = [_sent(8, 1000)]
-    job = await _send(tmp_path)
-    assert job.status == "done" and job.message_id is None
-    assert "message id could not be determined" in job.public()["note"]
 
 
 async def test_starting_a_failed_send_again_cannot_send_it_twice(tmp_path, monkeypatch):
@@ -261,8 +242,41 @@ async def test_starting_a_failed_send_again_cannot_send_it_twice(tmp_path, monke
 
     monkeypatch.setattr(send_jobs, "_send_uploaded", real_send)
     again = await _send(tmp_path)
-    assert again is not failed and again.status == "done" and again.message_id == 8
+    assert again is not failed and again.status == "done" and again.recovered_existing
     assert [m.id for m in telegram.chat] == [7, 8]
+
+
+async def test_repeating_a_send_much_later_sends_again(tmp_path, monkeypatch):
+    telegram = _FakeTelegram(monkeypatch)
+    first = await _send(tmp_path)
+    assert await _send(tmp_path) is first
+    first.finished_at -= send_jobs.DEDUPLICATE_SECONDS
+    assert (await _send(tmp_path)).message_id == 9
+    assert len(set(telegram.random_ids)) == 2
+
+
+async def test_file_changed_while_queued_is_not_sent(tmp_path, monkeypatch):
+    telegram = _FakeTelegram(monkeypatch)
+    path = _file(tmp_path, 1000)
+    async with send_jobs._lock():  # another send is running
+        sending = asyncio.create_task(_send(tmp_path))
+        while not send_jobs._jobs:
+            await asyncio.sleep(0)
+        path.write_bytes(b"something else")
+    job = await sending
+    assert job.status == "failed" and "file changed" in job.error
+    assert telegram.random_ids == []
+
+
+async def test_cancel_all_stops_waiting_sends(tmp_path, monkeypatch):
+    telegram = _FakeTelegram(monkeypatch)
+    async with send_jobs._lock():
+        waiting = asyncio.create_task(_send(tmp_path))
+        while not send_jobs._jobs:
+            await asyncio.sleep(0)
+        await send_jobs.cancel_all()
+    assert (await waiting).status == "failed"
+    assert telegram.random_ids == [] and not send_jobs._by_key
 
 
 async def test_send_request_matches_telethons_own(tmp_path):

@@ -41,8 +41,11 @@ def _mtproxy_file_values() -> dict[str, str]:
                 key = key.strip()
                 if key in (MTPROXY_HOST_ENV, MTPROXY_PORT_ENV, MTPROXY_SECRET_ENV):
                     values[key] = value.strip().strip("'\"")
-    except OSError:
+    except FileNotFoundError:
         return {}
+    except OSError as exc:
+        # Going on without it could mean another proxy, or none at all.
+        raise ValueError(f"cannot read the MTProxy settings in {path}: {exc}") from exc
     return values
 
 
