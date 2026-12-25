@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,6 +47,8 @@ def _file(tmp_path: Path, size: int) -> Path:
 
 async def test_parallel_upload_retries_only_failed_parts(tmp_path, monkeypatch):
     path = _file(tmp_path, send_jobs.PART_SIZE * 5 + 10)
+    path.write_bytes(bytes(i // send_jobs.PART_SIZE for i in range(path.stat().st_size)))
+    monkeypatch.delattr(send_jobs.os, "pread", raising=False)  # missing on Windows
     seen = []
     failed_once = set()
 
@@ -54,6 +57,7 @@ async def test_parallel_upload_retries_only_failed_parts(tmp_path, monkeypatch):
         if idx == 2 and idx not in failed_once:
             failed_once.add(idx)
             raise ConnectionResetError("drop")
+        assert set(req.bytes) == {idx}
         seen.append(idx)
         return True
 
@@ -139,6 +143,9 @@ async def test_same_file_with_other_send_options_is_not_a_duplicate(tmp_path, mo
     same, created = start(reply_to=1, schedule=None)
     assert same is first and not created
     assert start(reply_to=2, schedule=None)[1]
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1000))
+    assert start(reply_to=1, schedule=None)[1]
     assert start(reply_to=1, schedule=datetime(2027, 1, 1, tzinfo=timezone.utc))[1]
 
 

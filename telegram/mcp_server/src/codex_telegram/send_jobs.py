@@ -134,7 +134,7 @@ def _job_key(
     # Includes reply_to, schedule and the like: the same file sent as a reply to
     # another message or for another time is a different send, not a duplicate.
     raw = json.dumps(
-        [chat_ref, str(path), st.st_size, int(st.st_mtime), caption or "", kind, send_kwargs],
+        [chat_ref, str(path), st.st_size, st.st_mtime_ns, caption or "", kind, send_kwargs],
         sort_keys=True,
         default=str,
     )
@@ -219,7 +219,7 @@ async def parallel_upload(path: Path, job: SendJob):
     last_progress = time.monotonic()
     consecutive_failures = 0
     discard_lock = asyncio.Lock()
-    fd = os.open(path, os.O_RDONLY)
+    source = open(path, "rb")
 
     async def worker() -> None:
         nonlocal last_progress, consecutive_failures
@@ -228,7 +228,9 @@ async def parallel_upload(path: Path, job: SendJob):
                 idx = pending.get_nowait()
             except asyncio.QueueEmpty:
                 return
-            data = os.pread(fd, PART_SIZE, idx * PART_SIZE)
+            # No await in between, so the workers can share one file position.
+            source.seek(idx * PART_SIZE)
+            data = source.read(PART_SIZE)
             attempt = 0
             while True:
                 attempt += 1
@@ -278,7 +280,7 @@ async def parallel_upload(path: Path, job: SendJob):
             await asyncio.gather(*workers, return_exceptions=True)
             raise
     finally:
-        os.close(fd)
+        source.close()
 
     name = path.name
     if is_big:
