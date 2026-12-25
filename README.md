@@ -1,9 +1,10 @@
 # Telegram Agent Plugin
 
 Use your personal Telegram account from your coding agent. The same bundle
-works in three kinds of clients:
+works in these clients:
 
-- **Codex** — installed as a plugin from a local marketplace
+- **Codex** — installed as a plugin from a marketplace
+- **Claude Code** and **Grok Build** — installed as a plugin from this repository
 - **Grok Bot / Cursor (custom MCP)** — registered as a plain local stdio MCP server
 - **Any Agent Plugins 1.0.0 client** — loaded from the portable `plugin.json` + `mcp.json`
 
@@ -28,6 +29,7 @@ If you just want the shortest path:
 2. Run the login wizard once (`codex-telegram login`)
 3. Hook the server into your client:
    - **Codex**: install the plugin from your local marketplace, then use `@Telegram` in a fresh thread
+   - **Claude Code / Grok Build**: add this repository as a marketplace and install `telegram`
    - **Grok Bot / Cursor**: add a custom stdio MCP server that runs `uv run --project <repo>/telegram/mcp_server codex-telegram serve`
 
 The exact commands are below. The Python CLI is still named `codex-telegram`
@@ -283,11 +285,56 @@ Codex registers the skills under the plugin namespace:
 
 ---
 
+## Using with Claude Code
+
+```bash
+claude plugin marketplace add bchewy/telegram-agent-plugin
+claude plugin install telegram@bchewy-telegram
+```
+
+Start a new session afterwards. `/mcp` should list the plugin's server as
+connected, and the skills appear as `/telegram:<skill>`. To try a checkout without
+installing it, run `claude --plugin-dir ./telegram` from the repository root.
+
+## Using with Grok Build (the `grok` CLI)
+
+```bash
+grok plugin marketplace add bchewy/telegram-agent-plugin
+grok plugin install telegram --trust
+grok mcp doctor
+```
+
+`--trust` is needed because the plugin starts a local MCP server. `grok mcp
+doctor` should report a successful handshake.
+
+---
+
 ## Using with Grok Bot / Cursor (custom MCP, stdio)
 
 The bundled server is a normal local stdio MCP server, so any client that
 supports custom MCP servers (Grok Bot, Cursor, Claude Desktop, etc.) can use it
 directly — no Codex plugin machinery required.
+
+Grok Bot is xAI's hosted bot, not the `grok` CLI above. It runs MCP servers on
+its own cloud computer, so it cannot use a login stored on your laptop.
+
+If you do not want a checkout, this command runs the server straight from
+GitHub. Use it as the custom server's command in step 3, and swap `serve` for
+`login` in step 2:
+
+```bash
+uvx --from "git+https://github.com/bchewy/telegram-agent-plugin#subdirectory=telegram/mcp_server" codex-telegram serve
+```
+
+This follows the default branch. To stay on a version you have reviewed, add its
+commit to the URL in both commands: `telegram-agent-plugin@<commit>#subdirectory=...`.
+A shared backend that is already running keeps its own code, so
+[restart it](#troubleshooting-the-shared-backend) after changing the commit.
+
+Run `login` in a terminal on the machine that will run the server. If Telegram
+is unreachable from there, see the MTProxy notes under troubleshooting. The
+`inspect_message_media` tool needs the scripts from a checkout; point
+`CODEX_TELEGRAM_MEDIA_SCRIPTS_DIR` at them.
 
 ### 1. Clone the repo and sync the server
 
@@ -437,6 +484,17 @@ credentials) of whichever proxy starts it, so give every host the same
   kill "$(cat ~/.config/codex-telegram/run/backend.lock)"
   ```
 
+  If you set `CODEX_TELEGRAM_BACKEND_LOCK`, use that path instead
+  (a relative one is resolved inside the config directory). Otherwise,
+  if you set `CODEX_TELEGRAM_CONFIG_DIR`, the file is `run/backend.lock` inside it.
+
+- **After updating the plugin, restart the backend once**: a backend that is
+  already running keeps serving the old version's tools to every client, new
+  sessions included. Close the agent sessions that still run the old version
+  (they would start it again), use the command above, then open a new session.
+  From 0.2.0 on, a new session tells the agent when the versions do not
+  match, with the exact command for your setup.
+
 - **Verify there is exactly one backend / Telegram connection**:
 
   ```bash
@@ -454,9 +512,9 @@ credentials) of whichever proxy starts it, so give every host the same
 
 ## Using with Agent Plugins clients
 
-The installable package is the `telegram/` directory. It ships two manifest
-sets side by side, so the same directory loads in Codex and in any client that
-implements the portable [Agent Plugins 1.0.0](https://agent-plugins.org/specification)
+The installable package is the `telegram/` directory. It ships its
+manifests side by side, so the same directory loads in Codex, Claude Code, Grok
+Build and any client that implements the portable [Agent Plugins 1.0.0](https://agent-plugins.org/specification)
 format:
 
 | File | Consumer | Purpose |
@@ -465,10 +523,18 @@ format:
 | `mcp.json` | Agent Plugins clients | Portable MCP config (`stdio` server launched via `uv`, `${PLUGIN_ROOT}`/`${PLUGIN_DATA}` placeholders) |
 | `skills/<name>/SKILL.md` | Both | Agent Skills, discovered as immediate children of `skills/` by both formats |
 | `.codex-plugin/plugin.json` | Codex | Codex-native manifest, including marketplace `interface` metadata (display name, logo, screenshots, prompts) |
-| `.mcp.json` | Codex | Codex-native MCP config, including Codex-only fields (`env_vars` passthrough allowlist, `startup_timeout_sec`, `tool_timeout_sec`) |
+| `codex.mcp.json` | Codex | Codex-native MCP config, including Codex-only fields (`env_vars` passthrough allowlist, `startup_timeout_sec`, `tool_timeout_sec`) |
+| `.claude-plugin/plugin.json` | Claude Code | Same metadata as `plugin.json` |
+| `.mcp.json` | Claude Code, Grok Build | MCP config with `${CLAUDE_PLUGIN_ROOT}`/`${CLAUDE_PLUGIN_DATA}` placeholders, which both clients expand |
+| `../.claude-plugin/marketplace.json` | Claude Code, Grok Build, Codex | Lets each client add this repository as a marketplace |
 
 Notes on the split:
 
+- `.mcp.json` must not contain `./` paths. Claude Code and Grok start plugin
+  servers in your project directory, so relative paths point at the wrong place.
+- Recent Codex versions (checked with 0.160 and 0.180) launch the server from the
+  portable `mcp.json` and take only `env_vars` from `codex.mcp.json`. The two
+  timeouts there apply to older versions such as 0.140.
 - Codex does not currently document an Agent Plugins `extensions` namespace,
   so its UI/marketplace metadata stays in `.codex-plugin/plugin.json` instead
   of being duplicated under an invented `extensions` key. If Codex publishes a
@@ -484,15 +550,14 @@ Notes on the split:
   `uv` builds the virtualenv in the client-managed writable data directory
   instead of inside the (possibly read-only) installed package.
 - Shared metadata (`name`, `version`, `author`, `license`, ...) must stay
-  identical across `plugin.json` and `.codex-plugin/plugin.json`, and the two
+  identical across the three `plugin.json` files, and the three
   MCP configs must launch the same server command. The test suite enforces
   this (`tests/telegram_mcp/test_plugin_structure.py`), and also validates the
   portable files against the vendored Agent Plugins 1.0.0 schemas.
 
 An Agent Plugins client loads the package by reading root `plugin.json`,
 discovering skills under `skills/`, and starting `telegram_personal` from root
-`mcp.json`. Codex keeps using `.codex-plugin/plugin.json` and `.mcp.json`
-exactly as before; nothing about the Codex install flow changed.
+`mcp.json`. The Codex install flow is unchanged.
 
 ---
 
@@ -513,7 +578,11 @@ uv run --project ./telegram/mcp_server codex-telegram logout
 # run tests (run from telegram/mcp_server so the pytest config and coverage
 # settings in its pyproject.toml are picked up; this also writes
 # telegram/coverage/coverage.xml for Plugin Eval)
-cd telegram/mcp_server && uv run pytest
+(cd telegram/mcp_server && uv run --extra dev pytest)
+
+# install the plugin in each client on your PATH (claude, codex, grok) and check
+# that its MCP server connects; needs no client login and no Telegram session
+python3 tests/clients/smoke.py
 ```
 
 ### Installed-bundle flow (Codex)
@@ -574,6 +643,11 @@ Do not pass the master key as a CLI flag. It ends up in shell history and `ps`.
 | `TELEGRAM_MTPROXY_HOST`            | Optional: MTProxy hostname for networks that block direct MTProto. All three `TELEGRAM_MTPROXY_*` vars must be set together.                   |
 | `TELEGRAM_MTPROXY_PORT`            | Optional: MTProxy port. All three `TELEGRAM_MTPROXY_*` vars must be set together.                                                              |
 | `TELEGRAM_MTPROXY_SECRET`          | Optional: MTProxy secret. Treat it like a credential — env only, never commit it. All three `TELEGRAM_MTPROXY_*` vars must be set together.    |
+| `CODEX_TELEGRAM_SYNC_SEND_WAIT`    | Optional: seconds `send_video`, `send_document` and `send_voice` wait before returning a `job_id` for an unfinished upload (default `40`).    |
+| `CODEX_TELEGRAM_UPLOAD_WORKERS`    | Optional: how many parts of a background upload are sent at once (default `4`).                                                               |
+| `CODEX_TELEGRAM_UPLOAD_PART_KB`    | Optional: size of each part of a background upload, in KB (default `512`).                                                                    |
+| `CODEX_TELEGRAM_MAX_TIME_OFFSET`   | Optional: largest clock correction, in seconds, accepted from Telegram (default `20`). Raise it if this machine's clock is wrong.             |
+| `CODEX_TELEGRAM_FAST_CTR`          | Optional: set to `0` to go back to Telethon's own, slower MTProxy encryption code.                                                            |
 | `XDG_CACHE_HOME`                   | Optional (standard XDG var): changes where the local message cache lives (default `~/.cache/codex-telegram/cache.db`).                        |
 
 
@@ -610,6 +684,23 @@ Run the login command from Step 2.
 
 You have not completed the login wizard yet, or you logged in under a different environment/user.
 
+### Large uploads time out
+
+`send_video`, `send_document` and `send_voice` upload in the background. If the
+upload takes longer than about 40 seconds they return a `job_id` and the current
+status instead of the message. Check it with `get_send_job` and do not send the file
+again: the job keeps running, and repeating the same call attaches to it. That
+also holds for an hour after the send, so a retry cannot send the file twice.
+`start_media_send` returns the `job_id` at once, `list_send_jobs` lists recent
+jobs, and `probe_upload_speed` measures the upload speed without sending
+anything. Restarting the backend stops running jobs and forgets finished ones.
+
+From a terminal, this sends a file through the running backend and waits for it:
+
+```bash
+uv run --project ./telegram/mcp_server codex-telegram send-media --chat me --file ./clip.mp4 --allow-arbitrary-path
+```
+
 ### Connections fail or hang on restricted networks
 
 Direct Telegram MTProto (raw TCP to Telegram's data centers) is blocked in
@@ -617,8 +708,14 @@ some hosted agent environments and corporate networks. If `login` or the MCP
 server cannot connect, route through an MTProxy by setting
 `TELEGRAM_MTPROXY_HOST`, `TELEGRAM_MTPROXY_PORT`, and
 `TELEGRAM_MTPROXY_SECRET` together in the environment of both the login
-command and the MCP server. Keep the secret out of committed files. For other
-proxy types (SOCKS5, HTTP), see the
+command and the MCP server. Keep the secret out of committed files.
+
+If you set `CODEX_TELEGRAM_CONFIG_DIR`, you can put the three values in
+`mtproxy.env` in that directory instead, one `NAME=value` per line. The file wins
+over the environment, so you can change the proxy without restarting your
+clients: edit the file, then
+[restart the backend](#troubleshooting-the-shared-backend). Give the file
+owner-only permissions (`chmod 600`). For other proxy types (SOCKS5, HTTP), see the
 [Telethon proxy docs](https://docs.telethon.dev/en/stable/basic/signing-in.html#signing-in-behind-a-proxy).
 
 ### `AUTH_KEY_DUPLICATED` or timeouts when several agents are connected
@@ -673,8 +770,10 @@ If you would not paste the content into an agent prompt directly, do not summari
   - `skills/`: skill files loaded by the plugin (both formats discover `skills/<name>/SKILL.md`)
   - `assets/`: icon, logo, screenshots referenced by the Codex manifest
   - `.codex-plugin/plugin.json`: Codex-native plugin manifest (marketplace `interface` metadata lives here)
-  - `.mcp.json`: Codex-native MCP server declaration (Codex-only `env_vars`/timeout fields live here)
+  - `codex.mcp.json`: Codex-native MCP server declaration (Codex-only `env_vars`/timeout fields live here)
+  - `.claude-plugin/plugin.json`, `.mcp.json`: Claude Code and Grok Build manifest and MCP server declaration
 - `tests/telegram_mcp/`: server tests plus `test_plugin_structure.py`, which
   validates the portable manifests against the vendored Agent Plugins schemas
-  and keeps the Codex and portable files in sync
+  and keeps the client-specific and portable files in sync
+- `tests/clients/smoke.py`: installs the plugin in real clients and checks the MCP handshake
 - Local marketplace registration lives outside this repo in `~/.agents/plugins/marketplace.json`

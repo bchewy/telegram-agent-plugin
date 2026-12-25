@@ -19,6 +19,36 @@ MTPROXY_PORT_ENV = "TELEGRAM_MTPROXY_PORT"
 MTPROXY_SECRET_ENV = "TELEGRAM_MTPROXY_SECRET"
 
 
+def _mtproxy_file_values() -> dict[str, str]:
+    """Read TELEGRAM_MTPROXY_* from ``$CODEX_TELEGRAM_CONFIG_DIR/mtproxy.env``.
+
+    The file is the single source of truth when present: long-lived stdio
+    proxies captured the env at launch, and whichever of them respawns the
+    backend must not resurrect a proxy that was swapped out in the file.
+    """
+    config_dir = os.environ.get("CODEX_TELEGRAM_CONFIG_DIR", "").strip()
+    if not config_dir:
+        return {}
+    path = os.path.join(os.path.expanduser(config_dir), "mtproxy.env")
+    values: dict[str, str] = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.removeprefix("export ").partition("=")
+                key = key.strip()
+                if key in (MTPROXY_HOST_ENV, MTPROXY_PORT_ENV, MTPROXY_SECRET_ENV):
+                    values[key] = value.strip().strip("'\"")
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        # Going on without it could mean another proxy, or none at all.
+        raise ValueError(f"cannot read the MTProxy settings in {path}: {exc}") from exc
+    return values
+
+
 def mtproxy_client_kwargs() -> dict[str, Any]:
     """Return extra ``TelegramClient`` kwargs when an MTProxy is configured.
 
@@ -26,9 +56,13 @@ def mtproxy_client_kwargs() -> dict[str, Any]:
     instead of silently falling back to a direct connection, because the whole
     point of setting them is that the direct path does not work.
     """
-    host = os.environ.get(MTPROXY_HOST_ENV, "").strip()
-    port_raw = os.environ.get(MTPROXY_PORT_ENV, "").strip()
-    secret = os.environ.get(MTPROXY_SECRET_ENV, "").strip()
+    file_values = _mtproxy_file_values()
+    if file_values:
+        # Keep os.environ in sync so diagnostics (probe_upload_speed) report it.
+        os.environ.update(file_values)
+    host = file_values.get(MTPROXY_HOST_ENV, os.environ.get(MTPROXY_HOST_ENV, "")).strip()
+    port_raw = file_values.get(MTPROXY_PORT_ENV, os.environ.get(MTPROXY_PORT_ENV, "")).strip()
+    secret = file_values.get(MTPROXY_SECRET_ENV, os.environ.get(MTPROXY_SECRET_ENV, "")).strip()
 
     if not (host or port_raw or secret):
         return {}

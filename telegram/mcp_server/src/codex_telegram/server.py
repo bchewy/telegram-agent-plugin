@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from mcp.server.fastmcp import FastMCP
 
+from .annotations import annotate_tools
 from .tools import account, cache, contacts, dialogs, extras, groups, media, messages
 
 mcp = FastMCP(
@@ -21,6 +22,7 @@ groups.register(mcp)
 contacts.register(mcp)
 extras.register(mcp)
 account.register(mcp)
+annotate_tools(mcp)
 
 
 def run_server() -> None:

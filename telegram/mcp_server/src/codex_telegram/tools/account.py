@@ -5,7 +5,7 @@ from pathlib import Path
 
 from telethon import functions, utils as tg_utils
 
-from .. import __version__
+from .. import __version__, send_jobs
 from ..cache import CACHE_ENCRYPT_ENV_VAR, cache_db_path, cache_encryption_enabled
 from ..client import disconnect_client, get_client, with_flood_wait
 from ..helpers import user_to_dict
@@ -106,6 +106,8 @@ def register(mcp) -> None:
         """Log out from Telegram and clear the persisted session."""
         require_destructive("logout", confirm)
         client = await get_client()
+        # An unfinished send must not go out later from the next account.
+        await send_jobs.cancel_all()
         await client.log_out()
         await disconnect_client()
         # The server session is already invalidated; a local-clear failure

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "codex-telegram"
-version = "0.1.0"
+version = "0.2.0"
 description = "Telethon-powered Telegram MCP server bundled as a Codex plugin."
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -15,7 +15,8 @@ dependencies = [
   "cryptography>=44.0.0",
   "keyring>=25.6.0",
   "mcp[cli]>=1.12.0,<2.0.0",
-  "telethon>=1.43.0"
+  "python-socks>=3.0.0",
+  "telethon>=1.43.0",
 ]
 
 [project.optional-dependencies]

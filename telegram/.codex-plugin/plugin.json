@@ -1,6 +1,6 @@
 {
   "name": "telegram",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Telegram messaging tools for Codex.",
   "author": {
     "name": "Brian Chew"
@@ -10,7 +10,7 @@
   "license": "MIT",
   "keywords": ["telegram", "mcp", "messaging"],
   "skills": "./skills/",
-  "mcpServers": "./.mcp.json",
+  "mcpServers": "./codex.mcp.json",
   "interface": {
     "displayName": "Telegram",
     "shortDescription": "Personal Telegram account in Codex",

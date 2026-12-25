@@ -1,0 +1,15 @@
+{
+  "name": "bchewy-telegram",
+  "description": "Personal Telegram account tools: summarize, search, send, and manage chats over MCP, with a local message cache for repeat search and aggregates.",
+  "owner": {
+    "name": "Brian Chew"
+  },
+  "plugins": [
+    {
+      "name": "telegram",
+      "source": "./telegram",
+      "description": "Personal Telegram account tools: summarize, search, send, and manage chats over MCP, with a local message cache for repeat search and aggregates.",
+      "category": "productivity"
+    }
+  ]
+}

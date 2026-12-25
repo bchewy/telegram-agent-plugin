@@ -60,23 +60,18 @@ calc_even_interval() {
   '
 }
 
-clear_existing_frames() {
-  local existing_frames=()
-
-  shopt -s nullglob
-  existing_frames=("$OUTPUT_DIR"/frame-*.jpg)
-  shopt -u nullglob
-
-  if [[ ${#existing_frames[@]} -gt 0 ]]; then
-    rm -f "${existing_frames[@]}"
-  fi
+# find instead of a glob: a long video can yield more frames than one command line holds.
+# The trailing slash makes it follow a directory given as a symlink,
+# and -mindepth keeps the directory itself out when it is named like a frame.
+clear_frames() {
+  find "$1/" -mindepth 1 -maxdepth 1 -name 'frame-*.jpg' -exec rm -f {} +
 }
 
-has_output_frames() {
+has_new_frames() {
   local existing_frames=()
 
   shopt -s nullglob
-  existing_frames=("$OUTPUT_DIR"/frame-*.jpg)
+  existing_frames=("$WORK_DIR"/frame-*.jpg)
   shopt -u nullglob
 
   [[ ${#existing_frames[@]} -gt 0 ]]
@@ -115,7 +110,9 @@ fi
 require_command ffmpeg
 
 mkdir -p "$OUTPUT_DIR"
-clear_existing_frames
+# Extract next to the old frames and swap at the end, so a failed run keeps them.
+WORK_DIR="$(mktemp -d "$OUTPUT_DIR/.extract.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
 FILTER=""
 EXTRA_ARGS=()
@@ -158,11 +155,11 @@ if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
   CMD+=("${EXTRA_ARGS[@]}")
 fi
 
-CMD+=("${OUTPUT_DIR}/frame-%03d.jpg")
+CMD+=("${WORK_DIR}/frame-%03d.jpg")
 
 if [[ "$FRAME_MODE" == "scenes" ]]; then
-  if ! run_ffmpeg 1 || ! has_output_frames; then
-    clear_existing_frames
+  if ! run_ffmpeg 1 || ! has_new_frames; then
+    clear_frames "$WORK_DIR"
     require_positive_integer "$FRAME_COUNT" "FRAME_COUNT"
     DURATION="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$VIDEO_PATH")"
     if [[ -z "$DURATION" || "$DURATION" == "N/A" ]]; then
@@ -175,12 +172,20 @@ if [[ "$FRAME_MODE" == "scenes" ]]; then
       ffmpeg -y
       -i "$VIDEO_PATH"
       -vf "fps=1/${FRAME_INTERVAL_SECONDS},scale=960:-1"
-      "${OUTPUT_DIR}/frame-%03d.jpg"
+      "${WORK_DIR}/frame-%03d.jpg"
     )
     run_ffmpeg
   fi
 else
   run_ffmpeg
+fi
+
+clear_frames "$OUTPUT_DIR"
+if has_new_frames; then
+  # The directory goes through the environment because find would replace a {} in it.
+  # With "+", unlike ";", a failed move makes find fail too.
+  DEST="$OUTPUT_DIR" find "$WORK_DIR" -mindepth 1 -maxdepth 1 -name 'frame-*.jpg' \
+    -exec sh -c 'mv -- "$@" "$DEST/"' sh {} +
 fi
 
 echo "$OUTPUT_DIR"

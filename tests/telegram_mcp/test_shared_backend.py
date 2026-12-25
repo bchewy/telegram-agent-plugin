@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from codex_telegram.backend import acquire_backend_lock
+from codex_telegram.runtime_paths import backend_lock_path
 
 pytestmark = pytest.mark.skipif(
     not os.path.isdir("/proc"), reason="shared backend tests are Linux-only"
@@ -63,6 +64,11 @@ async def _fake_get_client():
 
 
 _client_mod.get_client = _fake_get_client
+
+if os.environ.get("CODEX_TELEGRAM_TEST_VERSION"):
+    import codex_telegram
+
+    codex_telegram.__version__ = os.environ["CODEX_TELEGRAM_TEST_VERSION"]
 """
 
 
@@ -321,5 +327,44 @@ def test_backend_restart_after_kill(shared_env):
         (new_pid,) = _backend_pids(config_dir)
         assert new_pid != old_pid
         assert int(_lock_path(config_dir).read_text().strip()) == new_pid
+    finally:
+        proxy.close()
+
+
+def test_client_is_told_when_the_backend_runs_another_version(shared_env):
+    env, config_dir, _ = shared_env
+    backend = _spawn_backend({**env, "CODEX_TELEGRAM_TEST_VERSION": "9.9.9"})
+    proxies = []
+    try:
+        _wait_for(lambda: _sock_path(config_dir).exists(), message="backend socket")
+        for version in ("", "9.9.9"):
+            proxies.append(ProxyClient({**env, "CODEX_TELEGRAM_TEST_VERSION": version}))
+        stale, matching = (p.initialize()["result"]["instructions"] for p in proxies)
+        assert "another plugin version (9.9.9)" in stale
+        assert str(_lock_path(config_dir)) in stale
+        assert "another plugin version" not in matching
+        # The proxy only reports it; it never replaces a running backend.
+        assert _backend_pids(config_dir) == [backend.pid]
+    finally:
+        for proxy in proxies:
+            proxy.close()
+        backend.terminate()
+        backend.wait(timeout=20)
+
+
+def test_relative_path_override_does_not_depend_on_the_working_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_TELEGRAM_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CODEX_TELEGRAM_BACKEND_LOCK", "locks/tg.lock")
+    monkeypatch.chdir(tmp_path)
+    assert backend_lock_path() == (tmp_path / "config" / "locks" / "tg.lock").resolve()
+
+
+def test_relative_config_dir_is_shared_by_proxy_and_backend(shared_env, monkeypatch):
+    env, config_dir, _ = shared_env
+    monkeypatch.chdir(config_dir.parent)
+    proxy = ProxyClient({**env, "CODEX_TELEGRAM_CONFIG_DIR": config_dir.name})
+    try:
+        assert proxy.initialize()["result"]["serverInfo"]["name"] == "telegram"
+        assert len(_backend_pids(config_dir)) == 1
     finally:
         proxy.close()

@@ -1,0 +1,16 @@
+{
+  "name": "telegram",
+  "version": "0.2.0",
+  "description": "Personal Telegram account tools: summarize, search, send, and manage chats over MCP, with a local message cache for repeat search and aggregates.",
+  "author": {
+    "name": "Brian Chew"
+  },
+  "homepage": "https://github.com/bchewy/telegram-agent-plugin",
+  "repository": "https://github.com/bchewy/telegram-agent-plugin",
+  "license": "MIT",
+  "keywords": [
+    "telegram",
+    "mcp",
+    "messaging"
+  ]
+}

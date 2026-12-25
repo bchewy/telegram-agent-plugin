@@ -1,6 +1,6 @@
 # Telegram Plugin Privacy Policy
 
-This plugin runs locally in Codex and uses the Telegram API credentials and user session configured on your machine.
+This plugin runs locally in your coding agent and uses the Telegram API credentials and user session configured on your machine.
 
 ## Data Access
 
@@ -22,4 +22,4 @@ You can clear Telegram auth with the plugin logout flow. You can delete the loca
 
 ## Limitations
 
-Codex itself may process message content when you ask the assistant to summarize, search, draft, or reason over Telegram data. Review Codex and OpenAI data settings separately from this plugin policy.
+Your agent itself may process message content when you ask the assistant to summarize, search, draft, or reason over Telegram data. Review the data settings of the agent you use (for example Codex, Claude Code or Grok) separately from this plugin policy.
