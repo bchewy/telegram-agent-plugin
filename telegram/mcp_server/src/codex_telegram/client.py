@@ -4,16 +4,86 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 import functools
+import os
 from pathlib import Path
 import time
 from typing import ParamSpec, TypeVar
 
 from telethon import TelegramClient, errors, functions
+from telethon.network import mtprotostate as _mtprotostate
 from telethon.sessions import StringSession
 
 from . import __version__
 from .proxy import mtproxy_client_kwargs
 from .session_store import MissingSessionError, load_session
+
+# --- Telethon time-offset guard (root cause of the 2026-11 "MCP timeouts") ---
+# Telethon learns a clock offset from the msg_id of the first BadServerSalt it
+# sees on a connection (silently, only while the offset is still 0) and then
+# keeps it for the life of the client: MTProtoState.reset() on reconnect does
+# not clear it. Through our MTProxy the connection drops every ~20-60s, and a
+# stale first message after a reconnect poisoned the offset to <= -30s. From
+# then on every server reply is "a very new message, ignoring", followed by
+# "Too many messages had to be ignored consecutively": RPC results (uploaded
+# parts, get_history, ...) never resolve, so every tool call hangs until the
+# MCP host gives up with -32001. The box clock is kvm-clock/NTP accurate, so
+# refuse implausible offsets instead of trusting one stale packet.
+MAX_TRUSTED_TIME_OFFSET_SECONDS = float(os.getenv("CODEX_TELEGRAM_MAX_TIME_OFFSET", "20"))
+_original_update_time_offset = _mtprotostate.MTProtoState.update_time_offset
+
+
+def _guarded_update_time_offset(self, correct_msg_id):
+    candidate = (correct_msg_id >> 32) - int(time.time())
+    if abs(candidate) > MAX_TRUSTED_TIME_OFFSET_SECONDS:
+        self._log.warning(
+            "codex-telegram: refusing implausible time offset %ds from msg_id %d "
+            "(keeping %ds; local clock is trusted, see client.py)",
+            candidate,
+            correct_msg_id,
+            self.time_offset,
+        )
+        return self.time_offset
+    return _original_update_time_offset(self, correct_msg_id)
+
+
+if not getattr(_mtprotostate.MTProtoState.update_time_offset, "_codex_guarded", False):
+    _guarded_update_time_offset._codex_guarded = True  # type: ignore[attr-defined]
+    _mtprotostate.MTProtoState.update_time_offset = _guarded_update_time_offset
+
+
+# --- Fast MTProxy obfuscation ---
+# Telethon's AESModeCTR (used for every byte through an MTProxy) is pure-Python
+# pyaes: ~230ms per 128KB, which blocks the event loop and caps the link far
+# below what the network can do. Swap in OpenSSL via `cryptography` (already a
+# dependency); CTR is a stream so one stateful encryptor per direction matches
+# pyaes semantics exactly.
+try:
+    from cryptography.hazmat.primitives.ciphers import Cipher as _Cipher
+    from cryptography.hazmat.primitives.ciphers import algorithms as _algorithms
+    from cryptography.hazmat.primitives.ciphers import modes as _modes
+    from telethon.crypto import aesctr as _aesctr
+
+    class _FastAESModeCTR:
+        def __init__(self, key, iv):
+            assert isinstance(key, bytes) and isinstance(iv, bytes) and len(iv) == 16
+            self._ctx = _Cipher(_algorithms.AES(key), _modes.CTR(iv)).encryptor()
+
+        def encrypt(self, data):
+            return self._ctx.update(data)
+
+        def decrypt(self, data):
+            return self._ctx.update(data)
+
+    if os.getenv("CODEX_TELEGRAM_FAST_CTR", "1") != "0":
+        _aesctr.AESModeCTR = _FastAESModeCTR
+        import telethon.crypto as _tl_crypto
+        import telethon.network.connection.tcpmtproxy as _tcpmtproxy
+
+        _tl_crypto.AESModeCTR = _FastAESModeCTR
+        _tcpmtproxy.AESModeCTR = _FastAESModeCTR
+except Exception:  # pragma: no cover - fall back to Telethon's pure-Python CTR
+    pass
+
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -21,6 +91,11 @@ R = TypeVar("R")
 _client: TelegramClient | None = None
 _client_lock = asyncio.Lock()
 _last_client_verify_monotonic = 0.0
+# Number of media transfers currently using the shared client. While > 0 the
+# periodic GetNearestDc health probe is skipped: its 5s timeout queues behind
+# upload parts on a slow MTProxy link, "fails", and used to disconnect the
+# client mid-upload (seen as Disconnecting/Connecting + a dead send).
+_active_transfers = 0
 
 CONNECTION_VERIFY_INTERVAL_SECONDS = 30.0
 CONNECTION_VERIFY_TIMEOUT_SECONDS = 5.0
@@ -36,13 +111,17 @@ DEFAULT_TAKEOUT_KWARGS = {
 
 # Media uploads over flaky links (observed with MTProxy) can drop mid-transfer
 # with BrokenPipe/ConnectionReset, after which Telethon reconnect-loops and the
-# original request never resolves — the MCP call then hangs until the client
-# timeout. Retry the whole upload a few times on a fresh connection and fail
-# fast with a clear error once retries are exhausted.
-UPLOAD_ATTEMPTS = 3
-UPLOAD_RETRY_BACKOFF_SECONDS = (2.0, 5.0)
-UPLOAD_BASE_TIMEOUT_SECONDS = 90.0
-UPLOAD_MIN_BYTES_PER_SECOND = 64 * 1024
+# original request never resolves. Host MCP clients then kill the stream with
+# -32001 before any tool error returns (seen at ~60–140s). Retry the whole
+# upload on a fresh connection, but keep the total wall-clock budget under
+# UPLOAD_TOTAL_BUDGET_SECONDS so TelegramUploadError reaches the caller as a
+# real tool error instead of a host timeout.
+UPLOAD_ATTEMPTS = 2
+UPLOAD_RETRY_BACKOFF_SECONDS = (1.0,)
+UPLOAD_BASE_TIMEOUT_SECONDS = 20.0
+UPLOAD_MIN_BYTES_PER_SECOND = 128 * 1024
+UPLOAD_MAX_ATTEMPT_TIMEOUT_SECONDS = 40.0
+UPLOAD_TOTAL_BUDGET_SECONDS = 70.0
 
 
 class TelegramUploadError(RuntimeError):
@@ -64,9 +143,10 @@ class TelegramUploadError(RuntimeError):
 
 
 def _upload_timeout_seconds(file_path: Path) -> float:
-    """Per-attempt stall timeout, scaled so large files on slow links still fit."""
+    """Per-attempt stall timeout, scaled with size and capped for host MCP waits."""
     size = file_path.stat().st_size
-    return UPLOAD_BASE_TIMEOUT_SECONDS + size / UPLOAD_MIN_BYTES_PER_SECOND
+    scaled = UPLOAD_BASE_TIMEOUT_SECONDS + size / UPLOAD_MIN_BYTES_PER_SECOND
+    return min(scaled, UPLOAD_MAX_ATTEMPT_TIMEOUT_SECONDS)
 
 
 async def upload_with_retry(
@@ -80,15 +160,26 @@ async def upload_with_retry(
 
     Each failed attempt discards the shared client so the next attempt starts
     from a fresh connection instead of a reconnect-looping one. Non-connection
-    errors (FloodWait, bad arguments, ...) propagate immediately.
+    errors (FloodWait, bad arguments, ...) propagate immediately. The whole
+    loop is bounded by ``UPLOAD_TOTAL_BUDGET_SECONDS`` so a dead proxy returns
+    ``TelegramUploadError`` before the MCP host cancels the stream.
     """
-    timeout = _upload_timeout_seconds(file_path)
+    per_attempt = _upload_timeout_seconds(file_path)
+    deadline = time.monotonic() + UPLOAD_TOTAL_BUDGET_SECONDS
     last_error: BaseException | None = None
+    attempts_used = 0
     for attempt in range(1, UPLOAD_ATTEMPTS + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         if client is None:
             client = await get_client()
+        attempts_used = attempt
         try:
-            return await asyncio.wait_for(do_upload(client), timeout=timeout)
+            return await asyncio.wait_for(
+                do_upload(client),
+                timeout=min(per_attempt, remaining),
+            )
         except (ConnectionError, TimeoutError) as exc:
             last_error = exc
             client = None
@@ -97,12 +188,15 @@ async def upload_with_retry(
                 backoff = UPLOAD_RETRY_BACKOFF_SECONDS[
                     min(attempt - 1, len(UPLOAD_RETRY_BACKOFF_SECONDS) - 1)
                 ]
+                # Don't sleep past the budget; fall through to the error.
+                if time.monotonic() + backoff >= deadline:
+                    break
                 await asyncio.sleep(backoff)
     assert last_error is not None
     raise TelegramUploadError(
         tool_name=tool_name,
         file_path=file_path,
-        attempts=UPLOAD_ATTEMPTS,
+        attempts=attempts_used,
         last_error=last_error,
     ) from last_error
 
@@ -190,6 +284,9 @@ async def _verify_client_connection(client: TelegramClient) -> None:
     now = time.monotonic()
     if now - _last_client_verify_monotonic < CONNECTION_VERIFY_INTERVAL_SECONDS:
         return
+    if _active_transfers > 0:
+        # A transfer is pushing bytes right now; that is proof enough of life.
+        return
 
     try:
         await asyncio.wait_for(
@@ -201,6 +298,17 @@ async def _verify_client_connection(client: TelegramClient) -> None:
         raise ConnectionError("Telegram connection is stale.") from exc
 
     _last_client_verify_monotonic = now
+
+
+@asynccontextmanager
+async def transfer_activity():
+    """Mark a media transfer in progress so health probes don't kill it."""
+    global _active_transfers
+    _active_transfers += 1
+    try:
+        yield
+    finally:
+        _active_transfers -= 1
 
 
 async def get_client() -> TelegramClient:
@@ -219,11 +327,23 @@ async def get_client() -> TelegramClient:
     async with _client_lock:
         client = _client
         if client:
+            # Telethon auto-reconnects after an MTProxy drop; during a transfer
+            # give it a moment instead of replacing it underneath the upload.
+            if _active_transfers > 0:
+                for _ in range(30):
+                    if client.is_connected() or _client is not client:
+                        break
+                    await asyncio.sleep(0.5)
             try:
                 await _verify_client_connection(client)
                 return client
             except ConnectionError:
                 pass
+            # Never leave the old client's reconnect loop running next to a
+            # new one: two live clients on one session is what Telegram
+            # punishes with AUTH_KEY_DUPLICATED.
+            if _client is client:
+                await _discard_client()
 
         try:
             record = load_session()
