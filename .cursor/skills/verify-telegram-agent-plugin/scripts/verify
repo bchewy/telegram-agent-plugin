@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+scripts=$(cd -- "$(dirname -- "$0")" && pwd -P)
+repo=$(cd -- "$scripts/../../../.." && pwd -P)
+real_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+[[ -n "$real_home" ]]
+check_config() {
+    local path
+    path=$(realpath -m -- "$1")
+    if [[ "$path" != /tmp/* || "$path" == "$real_home" || "$path" == "$real_home/"* ]]; then
+        printf 'Refusing unsafe config directory: %s\n' "$path" >&2
+        exit 2
+    fi
+}
+if [[ -n "${CODEX_TELEGRAM_CONFIG_DIR:-}" ]]; then
+    check_config "$CODEX_TELEGRAM_CONFIG_DIR"
+fi
+case "${1:-}" in
+    all|doctor|read|guard|send|recovery|legacy|suite) ;;
+    *) printf 'Expected all, doctor, read, guard, send, recovery, legacy or suite\n' >&2; exit 2 ;;
+esac
+state=$(mktemp -d /tmp/tgv.XXXXXXXX)
+trap 'if [[ -f "$state/backend.log" ]]; then cp -- "$state/backend.log" "$evidence/backend.log"; fi; rm -rf -- "$state"' EXIT
+check_config "$state/config"
+evidence=$(mktemp -d /tmp/telegram-verify-evidence.XXXXXXXX)
+printf 'Evidence: %s\n' "$evidence"
+mkdir -p "$state"/{home,cache,xdg,config,tmp}
+cd "$repo"
+env -i PATH="$PATH" HOME="$state/home" XDG_CACHE_HOME="$state/cache" \
+    XDG_CONFIG_HOME="$state/xdg" XDG_DATA_HOME="$state/home" TMPDIR="$state/tmp" \
+    UV_CACHE_DIR="$state/cache" UV_PROJECT_ENVIRONMENT="$state/venv" \
+    UV_PYTHON_PREFERENCE=only-system UV_NO_ENV_FILE=1 \
+    PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring \
+    CODEX_TELEGRAM_CONFIG_DIR="$state/config" CODEX_TELEGRAM_BACKEND_SOCK="$state/backend.sock" \
+    CODEX_TELEGRAM_BACKEND_LOCK="$state/backend.lock" CODEX_TELEGRAM_BACKEND_LOG="$state/backend.log" \
+    VERIFY_STATE="$state" VERIFY_EVIDENCE="$evidence" VERIFY_SCRIPTS="$scripts" \
+    VERIFY_MODE="$1" bash --noprofile --norc -c '
+        set -euo pipefail
+        uv venv "$UV_PROJECT_ENVIRONMENT"
+        uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" -e "./telegram/mcp_server[dev]"
+        "$UV_PROJECT_ENVIRONMENT/bin/python" "$VERIFY_SCRIPTS/drive.py"
+    ' 2>&1 | tee "$evidence/run.log"
+test -s "$evidence/run.log"

@@ -10,7 +10,9 @@ build/
 *.egg-info/
 .DS_Store
 .idea/
-.cursor/
+/.cursor/*
+!/.cursor/settings.json
+!/.cursor/skills/
 uv.lock
 .coverage
 coverage.xml
